@@ -1,123 +1,113 @@
+import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
+  IsIn,
+  IsLatitude,
+  IsLongitude,
   IsNotEmpty,
-  IsString,
-  MinLength,
-  Matches,
   IsOptional,
+  IsString,
+  MaxLength,
 } from 'class-validator';
+import { IsStrongPassword } from '../../../common/dto/password.dto';
+
+const Trim = () =>
+  Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
+
+export const FACILITY_TYPES = [
+  'Hospital',
+  'Clinic',
+  'Pharmacy',
+  'Diagnostic Centre',
+  'Laboratory',
+  'Maternity Home',
+  'Other',
+];
 
 export class InstitutionRegisterDto {
+  @Trim()
   @IsNotEmpty()
   @IsString()
   firstName: string;
 
+  @Trim()
   @IsNotEmpty()
   @IsString()
   lastName: string;
 
-  @IsNotEmpty()
+  @Trim()
   @IsEmail()
   email: string;
 
+  @Trim()
   @IsNotEmpty()
   @IsString()
   phone: string;
 
+  @Trim()
   @IsNotEmpty()
   @IsString()
-  name: string; // Institution name
-
-  @IsNotEmpty()
-  @IsString()
-  facilityType: string;
-
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
-  password: string;
-
-  @IsOptional()
-  @IsString()
-  clientType: string;
-}
-
-export class InstitutionLoginDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  password: string;
-
-  @IsOptional()
-  @IsString()
-  clientType: string;
-}
-
-export class VerifyOtpDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  otp: string;
-}
-
-export class ForgotPasswordDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-}
-
-export class ResetPasswordDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  otp: string;
-
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
-  newPassword: string;
-}
-
-export class OnboardInstitutionDto {
-  @IsNotEmpty()
-  @IsString()
-  facilityType: string;
-
-  @IsNotEmpty()
-  @IsString()
+  @MaxLength(120)
   name: string;
 
+  @IsIn(FACILITY_TYPES)
+  facilityType: string;
+
+  @IsStrongPassword()
+  password: string;
+
+  @IsOptional()
+  @IsString()
+  clientType?: string;
+}
+
+class FacilityLocationDto {
+  /** Optional pin. Without one the address is geocoded on the server. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsLatitude()
+  lat?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsLongitude()
+  lng?: number;
+}
+
+export class OnboardInstitutionDto extends FacilityLocationDto {
+  @IsIn(FACILITY_TYPES)
+  facilityType: string;
+
+  @Trim()
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(120)
+  name: string;
+
+  @Trim()
   @IsNotEmpty()
   @IsString()
   licenseNumber: string;
 
+  @Trim()
   @IsNotEmpty()
   @IsString()
   address: string;
-}
 
-export class UpdateInstitutionProfileDto {
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
+  about?: string;
+}
+
+export class UpdateInstitutionProfileDto extends FacilityLocationDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
   name?: string;
 
   @IsOptional()
-  @IsString()
+  @IsIn(FACILITY_TYPES)
   facilityType?: string;
 
   @IsOptional()
@@ -138,5 +128,30 @@ export class UpdateInstitutionProfileDto {
 
   @IsOptional()
   @IsString()
-  logoUrl?: string;
+  @MaxLength(1000)
+  about?: string;
+
+  @IsOptional()
+  @IsString()
+  website?: string;
+
+  @IsOptional()
+  @IsString()
+  hrName?: string;
+
+  @IsOptional()
+  @IsString()
+  hrRole?: string;
+
+  @IsOptional()
+  @IsString()
+  hrPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  hrEmail?: string;
+
+  @IsOptional()
+  @IsString()
+  hrWhatsApp?: string;
 }

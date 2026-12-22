@@ -1,31 +1,41 @@
-import { Controller, Post, Get, Put, Body, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { IsObjectIdPipe } from '@nestjs/mongoose';
+import { Auth, CurrentActor } from '../auth/guards/auth.decorator';
+import type { Actor } from '../auth/guards/auth.decorator';
+import {
+  CreateReviewDto,
+  ReviewQueryDto,
+  UpdateReviewDto,
+} from './dto/review.dto';
 import { ReviewService } from './review.service';
-import { CreateReviewDto, UpdateReviewDto } from './dto/review.dto';
-import { PaginationQueryDto } from '../common/dto/pagination.dto';
 
 @Controller('review')
 export class ReviewController {
-  constructor(private readonly reviewService: ReviewService) {}
+  constructor(private readonly service: ReviewService) {}
 
+  @Auth('user', 'institution')
   @Post()
-  async createReview(@Body() createDto: CreateReviewDto) {
-    return this.reviewService.createReview(createDto);
+  create(@CurrentActor() actor: Actor, @Body() dto: CreateReviewDto) {
+    return this.service.createReview(actor, dto);
   }
 
+  @Auth()
   @Get('user/:id')
-  async getReviewsByUser(
-    @Param('id') userId: string,
-    @Query('type') type: 'given' | 'received',
-    @Query() paginationQuery: PaginationQueryDto,
+  byUser(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Query() query: ReviewQueryDto,
   ) {
-    return this.reviewService.getReviewsByUser(userId, type, paginationQuery);
+    return this.service.getReviewsByUser(actor, id, query);
   }
 
+  @Auth('user', 'institution')
   @Put(':id')
-  async updateReview(
-    @Param('id') id: string,
-    @Body() updateDto: UpdateReviewDto,
+  update(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateReviewDto,
   ) {
-    return this.reviewService.updateReview(id, updateDto);
+    return this.service.updateReview(actor, id, dto);
   }
 }

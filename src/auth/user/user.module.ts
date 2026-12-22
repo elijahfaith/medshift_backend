@@ -1,15 +1,21 @@
 import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
+import { MongooseModule } from '@nestjs/mongoose';
+import { jwtSecret } from '../../common/config/env';
+import {
+  User,
+  UserSchema,
+} from '../../auth/user/schemas/user.schema';
 import { UserAuthController } from './user.controller';
 import { UserAuthService } from './user.service';
-import { User, UserSchema } from './schemas/user.schema';
 
 @Module({
   imports: [
-    MongooseModule.forFeature([{ name: User.name, schema: UserSchema }]),
+    MongooseModule.forFeature([
+      { name: User.name, schema: UserSchema },
+    ]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback_secret',
+      secret: jwtSecret(),
       signOptions: { expiresIn: '7d' },
     }),
   ],

@@ -1,10 +1,21 @@
-import { IsString, IsDateString, IsOptional, IsEnum } from 'class-validator';
-import { VerificationStatus } from '../schemas/verification-request.schema';
+import {
+  IsDateString,
+  IsIn,
+  IsMongoId,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+} from 'class-validator';
+import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 
 export class CreateLicensingCouncilDto {
+  @IsNotEmpty()
   @IsString()
   name: string;
 
+  @IsNotEmpty()
   @IsString()
   acronym: string;
 
@@ -14,28 +25,34 @@ export class CreateLicensingCouncilDto {
 }
 
 export class CreateVerificationRequestDto {
-  @IsString()
-  professionalId: string;
-
-  @IsString()
+  @IsMongoId()
   licensingCouncilId: string;
 
+  @IsNotEmpty()
   @IsString()
+  @MaxLength(60)
   licenseNumber: string;
 
   @IsDateString()
   dateOfBirth: string;
 
-  @IsOptional()
-  @IsString()
-  documentUrl?: string;
+  /** Returned by POST /verification/upload-document. */
+  @IsUrl({ require_tld: false })
+  documentUrl: string;
 }
 
 export class UpdateVerificationStatusDto {
-  @IsEnum(VerificationStatus)
-  status: VerificationStatus;
+  @IsIn(['Approved', 'Rejected'])
+  status: 'Approved' | 'Rejected';
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   adminNotes?: string;
+}
+
+export class VerificationQueryDto extends PaginationQueryDto {
+  @IsOptional()
+  @IsIn(['Pending', 'Approved', 'Rejected'])
+  status?: string;
 }

@@ -12,8 +12,12 @@ export class ShiftApplicant {
   professionalId: Types.ObjectId;
 
   @Prop({ default: 'Pending' })
-  status: string; // Pending, Shortlisted, Offered, Accepted, Rejected
+  status: string; // Pending, Shortlisted, Hired, Rejected, Withdrawn
 }
 
 export const ShiftApplicantSchema =
   SchemaFactory.createForClass(ShiftApplicant);
+ShiftApplicantSchema.index(
+  { shiftId: 1, professionalId: 1 },
+  { unique: true },
+);

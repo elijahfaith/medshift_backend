@@ -1,26 +1,35 @@
+import { Transform, Type } from 'class-transformer';
 import {
   IsEmail,
+  IsInt,
   IsNotEmpty,
-  IsString,
-  MinLength,
-  Matches,
   IsOptional,
-  IsBoolean,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
 } from 'class-validator';
+import { IsStrongPassword } from '../../../common/dto/password.dto';
+
+const Trim = () =>
+  Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 
 export class UserRegisterDto {
+  @Trim()
   @IsNotEmpty()
   @IsString()
   firstName: string;
 
-  @IsNotEmpty()
+  @Trim()
+  @IsNotEmpty({ message: 'Please enter your first and last name.' })
   @IsString()
   lastName: string;
 
-  @IsNotEmpty()
+  @Trim()
   @IsEmail()
   email: string;
 
+  @Trim()
   @IsNotEmpty()
   @IsString()
   phone: string;
@@ -33,21 +42,16 @@ export class UserRegisterDto {
   @IsString()
   specialty?: string;
 
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
+  @IsStrongPassword()
   password: string;
 
   @IsOptional()
   @IsString()
-  clientType: string;
+  clientType?: string;
 }
 
-export class UserLoginDto {
-  @IsNotEmpty()
+export class LoginDto {
+  @Trim()
   @IsEmail()
   email: string;
 
@@ -57,91 +61,72 @@ export class UserLoginDto {
 
   @IsOptional()
   @IsString()
-  clientType: string;
+  clientType?: string;
 }
 
-export class VerifyOtpDto {
-  @IsNotEmpty()
+export class EmailDto {
+  @Trim()
   @IsEmail()
   email: string;
+}
 
+export class VerifyOtpDto extends EmailDto {
   @IsNotEmpty()
   @IsString()
   otp: string;
 }
 
-export class ForgotPasswordDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-}
-
-export class ResetPasswordDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  otp: string;
-
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
+export class ResetPasswordDto extends VerifyOtpDto {
+  @IsStrongPassword()
   newPassword: string;
 }
 
-export class ChangePasswordDto {
+export class DeleteAccountDto {
   @IsNotEmpty()
   @IsString()
-  currentPassword: string;
-
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
-  newPassword: string;
+  password: string;
 }
 
 export class UpdateProfileDto {
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   firstName?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   lastName?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(30)
   phone?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   profession?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(80)
   specialty?: string;
 
   @IsOptional()
-  @IsString()
-  profilePictureUrl?: string | null;
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(60)
+  yearsOfExperience?: number;
 
   @IsOptional()
   @IsString()
-  cvUrl?: string | null;
+  @MaxLength(600)
+  bio?: string;
 
   @IsOptional()
-  @IsBoolean()
-  hasPaidRegistrationFee?: boolean;
-
-  @IsOptional()
-  @IsBoolean()
-  isListed?: boolean;
+  @IsString()
+  @MaxLength(80)
+  city?: string;
 }

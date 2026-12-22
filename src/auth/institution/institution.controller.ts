@@ -1,132 +1,146 @@
 import {
+  Body,
   Controller,
+  Get,
   Post,
   Put,
-  Get,
-  Body,
-  UseGuards,
   Req,
   UploadedFile,
   UseInterceptors,
-  BadRequestException,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
-import * as fs from 'fs';
-import { InstitutionAuthService } from './institution.service';
+import { Throttle } from '@nestjs/throttler';
 import { CloudinaryService } from '../../common/cloudinary/cloudinary.service';
+import { ChangePasswordDto } from '../../common/dto/password.dto';
+import {
+  DOCUMENT_FILES,
+  IMAGE_FILES,
+  singleFile,
+  storeUpload,
+} from '../../common/uploads';
+import { Auth, CurrentActor } from '../guards/auth.decorator';
+import type { Actor } from '../guards/auth.decorator';
+import {
+  EmailDto,
+  LoginDto,
+  ResetPasswordDto,
+  VerifyOtpDto,
+} from '../user/dto/user.dto';
 import {
   InstitutionRegisterDto,
-  InstitutionLoginDto,
-  VerifyOtpDto,
-  ForgotPasswordDto,
-  ResetPasswordDto,
   OnboardInstitutionDto,
   UpdateInstitutionProfileDto,
 } from './dto/institution.dto';
-import { JwtAuthGuard } from '../guards/jwt-auth.guard';
-
-const uploadDir = join(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-const storageConfig = diskStorage({
-  destination: (req: any, file: any, cb: any) => {
-    cb(null, uploadDir);
-  },
-  filename: (req: any, file: any, cb: any) => {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const ext = extname(file.originalname);
-    cb(null, `inst-logo-${uniqueSuffix}${ext}`);
-  },
-});
+import { InstitutionAuthService } from './institution.service';
 
 @Controller('auth/institution')
 export class InstitutionAuthController {
   constructor(
-    private readonly institutionAuthService: InstitutionAuthService,
-    private readonly cloudinaryService: CloudinaryService,
+    private readonly service: InstitutionAuthService,
+    private readonly cloudinary: CloudinaryService,
   ) {}
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('register')
-  async register(@Body() registerDto: InstitutionRegisterDto) {
-    return this.institutionAuthService.register(registerDto);
+  register(@Body() dto: InstitutionRegisterDto) {
+    return this.service.register(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('login')
-  async login(@Body() loginDto: InstitutionLoginDto) {
-    return this.institutionAuthService.login(loginDto);
+  login(@Body() dto: LoginDto) {
+    return this.service.login(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('verify-otp')
-  async verifyOtp(@Body() verifyOtpDto: VerifyOtpDto) {
-    return this.institutionAuthService.verifyOtp(verifyOtpDto);
+  verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.service.verifyOtp(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Post('resend-otp')
+  resendOtp(@Body() dto: EmailDto) {
+    return this.service.sendCode(dto.email, 'verify');
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('forgot-password')
-  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
-    return this.institutionAuthService.forgotPassword(forgotPasswordDto);
+  forgotPassword(@Body() dto: EmailDto) {
+    return this.service.sendCode(dto.email, 'reset');
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('reset-password')
-  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
-    return this.institutionAuthService.resetPassword(resetPasswordDto);
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.service.resetPassword(dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('institution')
   @Put('onboard')
-  async onboard(@Req() req: any, @Body() onboardDto: OnboardInstitutionDto) {
-    const institutionId = req.user.userId;   // JwtStrategy returns { userId, email, clientType }
-    return this.institutionAuthService.onboard(institutionId, onboardDto);
+  onboard(@CurrentActor() actor: Actor, @Body() dto: OnboardInstitutionDto) {
+    return this.service.onboard(actor.userId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('institution')
   @Get('profile')
-  async getProfile(@Req() req: any) {
-    const institutionId = req.user.userId;
-    return this.institutionAuthService.getProfile(institutionId);
+  getProfile(@CurrentActor() actor: Actor) {
+    return this.service.getProfile(actor.userId);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('institution')
   @Put('profile')
-  async updateProfile(@Req() req: any, @Body() updateDto: UpdateInstitutionProfileDto) {
-    const institutionId = req.user.userId;
-    return this.institutionAuthService.updateProfile(institutionId, updateDto);
+  updateProfile(
+    @CurrentActor() actor: Actor,
+    @Body() dto: UpdateInstitutionProfileDto,
+  ) {
+    return this.service.updateProfile(actor.userId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('institution')
+  @Put('change-password')
+  changePassword(@CurrentActor() actor: Actor, @Body() dto: ChangePasswordDto) {
+    return this.service.changePassword(actor.userId, dto);
+  }
+
+  @Auth('institution')
   @Post('upload-logo')
   @UseInterceptors(
-    FileInterceptor('file', {
-      storage: storageConfig,
-      limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
-      fileFilter: (req, file, cb) => {
-        if (!file.originalname.match(/\.(jpg|jpeg|png|webp)$/i)) {
-          return cb(new BadRequestException('Only image files (JPG, PNG, WebP) are allowed for logo.'), false);
-        }
-        cb(null, true);
-      },
-    }),
+    singleFile(IMAGE_FILES, 5, 'Only JPG, PNG or WebP images are allowed.'),
   )
-  async uploadLogo(@Req() req: any, @UploadedFile() file: any) {
-    if (!file) throw new BadRequestException('Logo image file is required.');
+  async uploadLogo(
+    @CurrentActor() actor: Actor,
+    @Req() req: any,
+    @UploadedFile() file: any,
+  ) {
+    const url = await storeUpload(
+      this.cloudinary,
+      req,
+      file,
+      'medshift/hospital_logos',
+      'image',
+    );
+    await this.service.setFile(actor.userId, 'logoUrl', url);
+    return { url };
+  }
 
-    let fileUrl: string | null = null;
-    if (file.path) {
-      fileUrl = await this.cloudinaryService.upload(file.path, 'medshift/hospital_logos', 'image');
-    }
-
-    if (!fileUrl) {
-      const host = req.get('host') || 'localhost:3000';
-      const forwardedProto = req.headers['x-forwarded-proto'];
-      const protocol = forwardedProto ? (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto.split(',')[0].trim()) : (req.protocol || 'http');
-      fileUrl = `${protocol}://${host}/uploads/${file.filename}`;
-    }
-
-    const institutionId = req.user.userId;
-    await this.institutionAuthService.updateProfile(institutionId, { logoUrl: fileUrl });
-    return { url: fileUrl, filename: file.filename };
+  @Auth('institution')
+  @Post('upload-license')
+  @UseInterceptors(
+    singleFile(DOCUMENT_FILES, 10, 'Only PDF, JPG or PNG files are allowed.'),
+  )
+  async uploadLicense(
+    @CurrentActor() actor: Actor,
+    @Req() req: any,
+    @UploadedFile() file: any,
+  ) {
+    const url = await storeUpload(
+      this.cloudinary,
+      req,
+      file,
+      'medshift/facility_licenses',
+      'auto',
+    );
+    await this.service.setFile(actor.userId, 'licenseDocumentUrl', url);
+    return { url };
   }
 }

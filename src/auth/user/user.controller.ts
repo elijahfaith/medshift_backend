@@ -1,169 +1,150 @@
 import {
-  Controller,
-  Post,
   Body,
+  Controller,
+  Delete,
   Get,
+  HttpCode,
+  Post,
   Put,
-  UseGuards,
-  Request,
+  Req,
   UploadedFile,
   UseInterceptors,
-  BadRequestException,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname, join } from 'path';
-import * as fs from 'fs';
-import { UserAuthService } from './user.service';
-import { JwtAuthGuard } from '../guards/jwt-auth.guard';
+import { Throttle } from '@nestjs/throttler';
 import { CloudinaryService } from '../../common/cloudinary/cloudinary.service';
+import { ChangePasswordDto } from '../../common/dto/password.dto';
 import {
-  UserRegisterDto,
-  UserLoginDto,
-  VerifyOtpDto,
-  ForgotPasswordDto,
+  CV_FILES,
+  IMAGE_FILES,
+  singleFile,
+  storeUpload,
+} from '../../common/uploads';
+import { Auth, CurrentActor } from '../guards/auth.decorator';
+import type { Actor } from '../guards/auth.decorator';
+import {
+  DeleteAccountDto,
+  EmailDto,
+  LoginDto,
   ResetPasswordDto,
-  ChangePasswordDto,
   UpdateProfileDto,
+  UserRegisterDto,
+  VerifyOtpDto,
 } from './dto/user.dto';
-
-// Ensure upload directory exists
-const uploadDir = join(process.cwd(), 'uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-const storageConfig = diskStorage({
-  destination: (req: any, file: any, cb: any) => {
-    cb(null, uploadDir);
-  },
-  filename: (req: any, file: any, cb: any) => {
-    const uniqueSuffix = `${Date.now()}-${Math.round(Math.random() * 1e9)}`;
-    const ext = extname(file.originalname);
-    cb(null, `${file.fieldname}-${uniqueSuffix}${ext}`);
-  },
-});
+import { UserAuthService } from './user.service';
 
 @Controller('auth/user')
 export class UserAuthController {
   constructor(
-    private readonly userAuthService: UserAuthService,
-    private readonly cloudinaryService: CloudinaryService,
+    private readonly service: UserAuthService,
+    private readonly cloudinary: CloudinaryService,
   ) {}
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('register')
-  async register(@Body() registerDto: UserRegisterDto) {
-    return this.userAuthService.register(registerDto);
+  register(@Body() dto: UserRegisterDto) {
+    return this.service.register(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('login')
-  async login(@Body() loginDto: UserLoginDto) {
-    return this.userAuthService.login(loginDto);
+  login(@Body() dto: LoginDto) {
+    return this.service.login(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('verify-otp')
-  async verifyOtp(@Body() verifyOtpDto: VerifyOtpDto) {
-    return this.userAuthService.verifyOtp(verifyOtpDto);
+  verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.service.verifyOtp(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Post('resend-otp')
+  resendOtp(@Body() dto: EmailDto) {
+    return this.service.sendCode(dto.email, 'verify');
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('forgot-password')
-  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
-    return this.userAuthService.forgotPassword(forgotPasswordDto);
+  forgotPassword(@Body() dto: EmailDto) {
+    return this.service.sendCode(dto.email, 'reset');
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('reset-password')
-  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
-    return this.userAuthService.resetPassword(resetPasswordDto);
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.service.resetPassword(dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('user')
   @Get('profile')
-  async getProfile(@Request() req: any) {
-    return this.userAuthService.getProfile(req.user.userId || req.user.sub);
+  getProfile(@CurrentActor() actor: Actor) {
+    return this.service.getProfile(actor.userId);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('user')
   @Put('profile')
-  async updateProfile(@Request() req: any, @Body() updateProfileDto: UpdateProfileDto) {
-    return this.userAuthService.updateProfile(req.user.userId || req.user.sub, updateProfileDto);
+  updateProfile(@CurrentActor() actor: Actor, @Body() dto: UpdateProfileDto) {
+    return this.service.updateProfile(actor.userId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('user')
   @Put('change-password')
-  async changePassword(@Request() req: any, @Body() changePasswordDto: ChangePasswordDto) {
-    return this.userAuthService.changePassword(req.user.userId || req.user.sub, changePasswordDto);
+  changePassword(@CurrentActor() actor: Actor, @Body() dto: ChangePasswordDto) {
+    return this.service.changePassword(actor.userId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('user')
+  @Get('export')
+  exportData(@CurrentActor() actor: Actor) {
+    return this.service.exportData(actor.userId);
+  }
+
+  @Auth('user')
+  @HttpCode(200)
+  @Delete('account')
+  deleteAccount(@CurrentActor() actor: Actor, @Body() dto: DeleteAccountDto) {
+    return this.service.deleteAccount(actor.userId, dto.password);
+  }
+
+  @Auth('user')
   @Post('upload-cv')
   @UseInterceptors(
-    FileInterceptor('file', {
-      storage: storageConfig,
-      limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
-      fileFilter: (req, file, cb) => {
-        if (!file.originalname.match(/\.(pdf|doc|docx)$/i)) {
-          return cb(new BadRequestException('Only PDF and Word documents are allowed for CV.'), false);
-        }
-        cb(null, true);
-      },
-    }),
+    singleFile(CV_FILES, 10, 'Only PDF and Word documents are allowed for a CV.'),
   )
-  async uploadCv(@Request() req: any, @UploadedFile() file: any) {
-    if (!file) throw new BadRequestException('File is required.');
-
-    let fileUrl: string | null = null;
-    if (file.path) {
-      fileUrl = await this.cloudinaryService.upload(file.path, 'medshift/cv_documents', 'auto');
-    }
-
-    if (!fileUrl) {
-      const host = req.get('host') || 'localhost:3000';
-      const forwardedProto = req.headers['x-forwarded-proto'];
-      const protocol = forwardedProto ? (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto.split(',')[0].trim()) : (req.protocol || 'http');
-      fileUrl = `${protocol}://${host}/uploads/${file.filename}`;
-    }
-
-    await this.userAuthService.updateProfile(req.user.userId || req.user.sub, { cvUrl: fileUrl } as any);
-    return { url: fileUrl, filename: file.filename };
+  async uploadCv(
+    @CurrentActor() actor: Actor,
+    @Req() req: any,
+    @UploadedFile() file: any,
+  ) {
+    const url = await storeUpload(
+      this.cloudinary,
+      req,
+      file,
+      'medshift/cv_documents',
+      'auto',
+    );
+    await this.service.setFile(actor.userId, 'cvUrl', url);
+    return { url };
   }
 
-  @UseGuards(JwtAuthGuard)
+  @Auth('user')
   @Post('upload-profile-picture')
   @UseInterceptors(
-    FileInterceptor('file', {
-      storage: storageConfig,
-      limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
-      fileFilter: (req, file, cb) => {
-        if (!file.originalname.match(/\.(jpg|jpeg|png|webp|heic|heif)$/i)) {
-          return cb(new BadRequestException('Only image files (JPG, PNG, WebP, HEIC) are allowed for profile picture.'), false);
-        }
-        cb(null, true);
-      },
-    }),
+    singleFile(IMAGE_FILES, 5, 'Only JPG, PNG, WebP or HEIC images are allowed.'),
   )
-  async uploadProfilePicture(@Request() req: any, @UploadedFile() file: any) {
-    if (!file) throw new BadRequestException('Image file is required.');
-
-    let fileUrl: string | null = null;
-    if (file.path) {
-      fileUrl = await this.cloudinaryService.upload(file.path, 'medshift/profile_pictures', 'image');
-    }
-
-    if (!fileUrl) {
-      const host = req.get('host') || 'localhost:3000';
-      const forwardedProto = req.headers['x-forwarded-proto'];
-      const protocol = forwardedProto ? (Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto.split(',')[0].trim()) : (req.protocol || 'http');
-      fileUrl = `${protocol}://${host}/uploads/${file.filename}`;
-    }
-
-    await this.userAuthService.updateProfile(req.user.userId || req.user.sub, { profilePictureUrl: fileUrl } as any);
-    return { url: fileUrl, filename: file.filename };
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Post('verify-payment')
-  async verifyPayment(@Request() req: any, @Body() body: { reference: string }) {
-    await this.userAuthService.updateProfile(req.user.userId || req.user.sub, { hasPaidRegistrationFee: true } as any);
-    return { success: true, message: 'Payment verified successfully.' };
+  async uploadProfilePicture(
+    @CurrentActor() actor: Actor,
+    @Req() req: any,
+    @UploadedFile() file: any,
+  ) {
+    const url = await storeUpload(
+      this.cloudinary,
+      req,
+      file,
+      'medshift/profile_pictures',
+      'image',
+    );
+    await this.service.setFile(actor.userId, 'profilePictureUrl', url);
+    return { url };
   }
 }

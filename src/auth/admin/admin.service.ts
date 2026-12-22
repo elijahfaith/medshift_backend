@@ -1,94 +1,84 @@
 import {
-  Injectable,
-  UnauthorizedException,
   BadRequestException,
+  ForbiddenException,
+  Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { Admin, AdminDocument } from './schemas/admin.schema';
-import { Institution, InstitutionDocument } from '../institution/schemas/institution.schema';
-import { User, UserDocument } from '../user/schemas/user.schema';
-import { Shift, ShiftDocument } from '../../shift/schemas/shift.schema';
+import * as crypto from 'crypto';
+import { Model, Types } from 'mongoose';
+import { ChangePasswordDto } from '../../common/dto/password.dto';
+import { OtpService } from '../../common/otp/otp.service';
+import { NotificationService } from '../../notification/notification.service';
+import {
+  ListingPayment,
+  ListingPaymentDocument,
+} from '../../payment/schemas/listing-payment.schema';
+import {
+  EscrowPayment,
+  EscrowPaymentDocument,
+} from '../../payment/schemas/payment.schema';
 import { Report, ReportDocument } from '../../report/schemas/report.schema';
-import { AdminRegisterDto, AdminLoginDto, VerifyOtpDto, ForgotPasswordDto, ResetPasswordDto } from './dto/admin.dto';
+import { Review, ReviewDocument } from '../../review/schemas/review.schema';
+import {
+  ShiftApplicant,
+  ShiftApplicantDocument,
+} from '../../shift/schemas/shift-applicant.schema';
+import { Shift, ShiftDocument } from '../../shift/schemas/shift.schema';
+import { ShiftService } from '../../shift/shift.service';
+import {
+  Timesheet,
+  TimesheetDocument,
+} from '../../timesheet/schemas/timesheet.schema';
+import {
+  VerificationRequest,
+  VerificationRequestDocument,
+} from '../../verification/schemas/verification-request.schema';
+import { Institution, InstitutionDocument } from '../institution/schemas/institution.schema';
+import { LoginDto, ResetPasswordDto, VerifyOtpDto } from '../user/dto/user.dto';
+import { User, UserDocument } from '../user/schemas/user.schema';
+import {
+  AdminRegisterDto,
+  CreateAdminDto,
+  UpdateInstitutionStatusDto,
+} from './dto/admin.dto';
+import { Admin, AdminDocument } from './schemas/admin.schema';
+
+const CHART_WEEKS = 8;
 
 @Injectable()
 export class AdminAuthService {
   constructor(
-    @InjectModel(Admin.name) private adminModel: Model<AdminDocument>,
-    @InjectModel(Institution.name) private institutionModel: Model<InstitutionDocument>,
-    @InjectModel(User.name) private userModel: Model<UserDocument>,
-    @InjectModel(Shift.name) private shiftModel: Model<ShiftDocument>,
-    @InjectModel(Report.name) private reportModel: Model<ReportDocument>,
-    private jwtService: JwtService,
+    @InjectModel(Admin.name) private readonly admins: Model<AdminDocument>,
+    @InjectModel(Institution.name)
+    private readonly institutions: Model<InstitutionDocument>,
+    @InjectModel(User.name) private readonly users: Model<UserDocument>,
+    @InjectModel(Shift.name) private readonly shifts: Model<ShiftDocument>,
+    @InjectModel(ShiftApplicant.name)
+    private readonly applicants: Model<ShiftApplicantDocument>,
+    @InjectModel(Timesheet.name)
+    private readonly timesheets: Model<TimesheetDocument>,
+    @InjectModel(EscrowPayment.name)
+    private readonly payouts: Model<EscrowPaymentDocument>,
+    @InjectModel(ListingPayment.name)
+    private readonly fees: Model<ListingPaymentDocument>,
+    @InjectModel(Review.name) private readonly reviews: Model<ReviewDocument>,
+    @InjectModel(Report.name) private readonly reports: Model<ReportDocument>,
+    @InjectModel(VerificationRequest.name)
+    private readonly verifications: Model<VerificationRequestDocument>,
+    private readonly jwt: JwtService,
+    private readonly otp: OtpService,
+    private readonly notifications: NotificationService,
+    private readonly shiftService: ShiftService,
   ) {}
 
-  async register(registerDto: AdminRegisterDto) {
-    const existingAdmin = await this.adminModel.findOne({
-      email: registerDto.email,
-    });
-    if (existingAdmin) {
-      throw new BadRequestException('Email is already taken.');
-    }
+  // ---- Accounts ----
 
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(registerDto.password, salt);
-
-    const devOtp = '123456';
-    const otpExpiry = new Date();
-    otpExpiry.setMinutes(otpExpiry.getMinutes() + 10);
-
-    const newAdmin = new this.adminModel({
-      firstName: registerDto.firstName,
-      lastName: registerDto.lastName,
-      email: registerDto.email,
-      phoneNumber: registerDto.phone,
-      passwordHash,
-      status: 'Active',
-      otp: devOtp,
-      otpExpiry,
-    });
-
-    await newAdmin.save();
-
-    const payload = { sub: newAdmin._id, email: newAdmin.email, role: 'admin' };
-    const token = this.jwtService.sign(payload);
-
+  private summary(admin: AdminDocument) {
     return {
-      Token: token,
-      UserId: newAdmin._id,
-      Email: newAdmin.email,
-      FirstName: newAdmin.firstName,
-      LastName: newAdmin.lastName,
-      Status: newAdmin.status,
-      OTP: devOtp,
-    };
-  }
-
-  async verifyOtp(verifyOtpDto: VerifyOtpDto) {
-    const admin = await this.adminModel.findOne({ email: verifyOtpDto.email });
-    if (!admin) {
-      throw new BadRequestException('Invalid email or OTP');
-    }
-
-    if (admin.otp !== verifyOtpDto.otp || !admin.otpExpiry || admin.otpExpiry < new Date()) {
-      throw new BadRequestException('Invalid or expired OTP');
-    }
-
-    admin.status = 'Active';
-    admin.otp = undefined;
-    admin.otpExpiry = undefined;
-    await admin.save();
-
-    const payload = { sub: admin._id, email: admin.email, role: 'admin' };
-    const token = this.jwtService.sign(payload);
-
-    return {
-      message: 'Email verified successfully',
-      Token: token,
       UserId: admin._id,
       Email: admin.email,
       FirstName: admin.firstName,
@@ -97,160 +87,384 @@ export class AdminAuthService {
     };
   }
 
-  async forgotPassword(forgotPasswordDto: ForgotPasswordDto) {
-    const admin = await this.adminModel.findOne({ email: forgotPasswordDto.email });
-    if (!admin) {
-      return { message: 'If an account with that email exists, an OTP has been sent.' };
-    }
-
-    const devOtp = '123456';
-    const otpExpiry = new Date();
-    otpExpiry.setMinutes(otpExpiry.getMinutes() + 10);
-
-    admin.otp = devOtp;
-    admin.otpExpiry = otpExpiry;
-    await admin.save();
-
-    return { 
-      message: 'OTP sent successfully',
-      OTP: devOtp 
+  private session(admin: AdminDocument) {
+    return {
+      Token: this.jwt.sign({ sub: admin._id, email: admin.email, role: 'admin' }),
+      ...this.summary(admin),
     };
   }
 
-  async resetPassword(resetDto: ResetPasswordDto) {
-    const admin = await this.adminModel.findOne({ email: resetDto.email });
-    if (!admin) {
-      throw new BadRequestException('Invalid email or OTP');
+  async registerFirstAdmin(dto: AdminRegisterDto) {
+    const setupKey = process.env.ADMIN_SETUP_KEY;
+    const digest = (value: string) =>
+      crypto.createHash('sha256').update(value).digest();
+    if (
+      !setupKey ||
+      !crypto.timingSafeEqual(digest(setupKey), digest(dto.setupKey))
+    ) {
+      throw new ForbiddenException('Admin registration is closed.');
     }
-
-    if (admin.otp !== resetDto.otp || !admin.otpExpiry || admin.otpExpiry < new Date()) {
-      throw new BadRequestException('Invalid or expired OTP');
+    if (await this.admins.exists({})) {
+      throw new ForbiddenException(
+        'An admin already exists. Ask them to add you from the admin portal.',
+      );
     }
+    return this.createAdmin(dto);
+  }
 
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(resetDto.newPassword, salt);
+  async createAdmin(dto: CreateAdminDto) {
+    if (await this.admins.exists({ email: dto.email })) {
+      throw new BadRequestException('Email is already taken.');
+    }
+    const admin = await this.admins.create({
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      email: dto.email,
+      phoneNumber: dto.phone,
+      passwordHash: await bcrypt.hash(dto.password, 10),
+      status: 'Active',
+    });
+    return this.summary(admin);
+  }
 
-    admin.passwordHash = passwordHash;
-    admin.otp = undefined;
-    admin.otpExpiry = undefined;
-    await admin.save();
+  async listAdmins() {
+    return this.admins
+      .find()
+      .select('firstName lastName email status createdAt')
+      .sort({ createdAt: 1 })
+      .exec();
+  }
 
+  /** Asks for an emailed code after the password whenever codes can be delivered. */
+  async login(dto: LoginDto) {
+    const admin = await this.admins.findOne({ email: dto.email });
+    if (!admin || !(await bcrypt.compare(dto.password, admin.passwordHash))) {
+      throw new UnauthorizedException('Invalid credentials.');
+    }
+    if (['Suspended', 'Deactivated'].includes(admin.status)) {
+      throw new UnauthorizedException('Account is suspended or deactivated.');
+    }
+    if (!this.otp.canDeliver) return this.session(admin);
+    const code = await this.otp.issue(admin, 'sign in to the admin portal');
+    return {
+      ...this.summary(admin),
+      MfaRequired: true,
+      ...(code && { OTP: code }),
+    };
+  }
+
+  async verifyOtp(dto: VerifyOtpDto) {
+    const admin = await this.admins.findOne({ email: dto.email });
+    await this.otp.consume(admin, dto.otp);
+    await admin!.save();
+    return this.session(admin!);
+  }
+
+  async forgotPassword(email: string) {
+    const admin = await this.admins.findOne({ email });
+    const code = admin
+      ? await this.otp.issue(admin, 'reset your admin password')
+      : undefined;
+    return {
+      message: 'If the account exists, a code has been sent to its email.',
+      ...(code && { OTP: code }),
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    const admin = await this.admins.findOne({ email: dto.email });
+    await this.otp.consume(admin, dto.otp);
+    admin!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    await admin!.save();
     return { message: 'Password reset successfully' };
   }
 
-  async login(loginDto: AdminLoginDto) {
-    const admin = await this.adminModel.findOne({ email: loginDto.email });
-    if (!admin) {
-      throw new UnauthorizedException('Invalid credentials.');
+  async changePassword(id: string, dto: ChangePasswordDto) {
+    const admin = await this.admins.findById(id);
+    if (
+      !admin ||
+      !(await bcrypt.compare(dto.currentPassword, admin.passwordHash))
+    ) {
+      throw new BadRequestException('Your current password is incorrect.');
     }
-
-    const isMatch = await bcrypt.compare(loginDto.password, admin.passwordHash);
-    if (!isMatch) {
-      throw new UnauthorizedException('Invalid credentials.');
-    }
-
-    if (admin.status === 'Suspended' || admin.status === 'Deactivated') {
-      throw new UnauthorizedException('Account is suspended or deactivated.');
-    }
-
-    const payload = { sub: admin._id, email: admin.email, role: 'admin' };
-    const token = this.jwtService.sign(payload);
-
-    return {
-      Token: token,
-      UserId: admin._id,
-      Email: admin.email,
-      FirstName: admin.firstName,
-      LastName: admin.lastName,
-      Status: admin.status,
-    };
+    admin.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    await admin.save();
+    return { message: 'Password changed successfully' };
   }
 
-  // ==========================================
-  // ADMIN PLATFORM MANAGEMENT METHODS
-  // ==========================================
+  // ---- Platform ----
 
   async getDashboardOverview() {
+    const since = new Date(Date.now() - CHART_WEEKS * 7 * 86_400_000);
+    const sum = (model: Model<any>, match: any, field: string) =>
+      model
+        .aggregate([
+          { $match: match },
+          { $group: { _id: null, total: { $sum: `$${field}` } } },
+        ])
+        .then((r) => r[0]?.total ?? 0);
+    const weekly = (model: Model<any>, match: any, dateField: string, value: any) =>
+      model.aggregate([
+        { $match: { ...match, [dateField]: { $gte: since } } },
+        {
+          $group: {
+            _id: {
+              $dateTrunc: {
+                date: `$${dateField}`,
+                unit: 'week',
+                startOfWeek: 'monday',
+              },
+            },
+            total: { $sum: value },
+          },
+        },
+        { $sort: { _id: 1 } },
+      ]);
+
     const [
-      activeProsCount,
-      pendingProsCount,
-      verifiedInstitutionsCount,
-      pendingInstitutionsCount,
-      shifts,
-      reportsCount,
+      totalProfessionals,
+      activeProfessionals,
+      paidProfessionals,
+      pendingLicences,
+      activeInstitutions,
+      pendingInstitutions,
+      totalInstitutions,
+      openReports,
+      pendingPayoutAmount,
+      paidOutAmount,
+      registrationRevenueKobo,
+      feesByWeek,
+      jobsByWeek,
+      fillByProfession,
+      shiftsByStatus,
     ] = await Promise.all([
-      this.userModel.countDocuments({ isVerified: true }),
-      this.userModel.countDocuments({ isVerified: false }),
-      this.institutionModel.countDocuments({ status: 'Active' }),
-      this.institutionModel.countDocuments({ status: { $in: ['UnderReview', 'PendingVerification'] } }),
-      this.shiftModel.find().select('estimatedTotal hourlyRate status').exec(),
-      this.reportModel.countDocuments({ status: 'Pending Review' }),
+      this.users.countDocuments({ status: { $ne: 'Deactivated' } }),
+      this.users.countDocuments({ status: 'Active' }),
+      this.users.countDocuments({ hasPaidRegistrationFee: true }),
+      this.users.countDocuments({ licenseStatus: 'Pending' }),
+      this.institutions.countDocuments({ status: 'Active' }),
+      this.institutions.countDocuments({ status: 'UnderReview' }),
+      this.institutions.countDocuments(),
+      this.reports.countDocuments({ status: { $in: ['Open', 'In Review'] } }),
+      sum(
+        this.payouts,
+        { status: { $in: ['PendingAdminApproval', 'Processing'] } },
+        'amount',
+      ),
+      sum(this.payouts, { status: 'Paid' }, 'amount'),
+      sum(this.fees, { status: 'Success' }, 'amountKobo'),
+      weekly(this.fees, { status: 'Success' }, 'paidAt', {
+        $divide: ['$amountKobo', 100],
+      }),
+      weekly(this.shifts, {}, 'createdAt', 1),
+      this.shifts.aggregate([
+        { $match: { status: { $nin: ['Draft', 'PendingApproval'] } } },
+        {
+          $group: {
+            _id: '$position',
+            posted: { $sum: 1 },
+            filled: {
+              $sum: { $cond: [{ $in: ['$status', ['Filled', 'Completed']] }, 1, 0] },
+            },
+          },
+        },
+        { $sort: { posted: -1 } },
+        { $limit: 6 },
+      ]),
+      this.shifts.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
     ]);
 
-    const totalEscrow = shifts
-      .filter((s) => s.status !== 'Completed' && s.status !== 'Cancelled')
-      .reduce((sum, s) => sum + (s.estimatedTotal || 0), 0);
-
     return {
-      activeProfessionals: activeProsCount,
-      pendingVerifications: pendingProsCount + pendingInstitutionsCount,
-      escrowHeld: totalEscrow,
-      reportedJobsQueue: reportsCount,
-      totalInstitutions: verifiedInstitutionsCount + pendingInstitutionsCount,
+      totalProfessionals,
+      activeProfessionals,
+      paidProfessionals,
+      pendingLicences,
+      activeInstitutions,
+      pendingInstitutions,
+      totalInstitutions,
+      pendingVerifications: pendingLicences + pendingInstitutions,
+      reportedJobsQueue: openReports,
+      pendingPayoutAmount,
+      paidOutAmount,
+      registrationRevenue: registrationRevenueKobo / 100,
+      charts: {
+        registrationRevenueByWeek: feesByWeek.map((w) => ({
+          week: w._id,
+          total: w.total,
+        })),
+        jobsPostedByWeek: jobsByWeek.map((w) => ({ week: w._id, total: w.total })),
+        fillByPosition: fillByProfession.map((p) => ({
+          position: p._id,
+          posted: p.posted,
+          filled: p.filled,
+        })),
+        shiftsByStatus: Object.fromEntries(
+          shiftsByStatus.map((s) => [s._id, s.count]),
+        ),
+      },
     };
   }
 
   async getAllInstitutions() {
-    return this.institutionModel
-      .find()
-      .select('-passwordHash -otp -otpExpiry')
-      .sort({ createdAt: -1 })
-      .exec();
+    const [institutions, jobs] = await Promise.all([
+      this.institutions.find().sort({ createdAt: -1 }).exec(),
+      this.shifts.aggregate([
+        {
+          $group: {
+            _id: '$organizationId',
+            total: { $sum: 1 },
+            staff: { $addToSet: '$assignedProfessionalId' },
+          },
+        },
+      ]),
+    ]);
+    const byId = new Map(jobs.map((j) => [String(j._id), j]));
+    return institutions.map((inst) => ({
+      ...inst.toJSON(),
+      jobsPosted: byId.get(String(inst._id))?.total ?? 0,
+      staffCount: byId.get(String(inst._id))?.staff.length ?? 0,
+    }));
   }
 
-  async updateInstitutionStatus(institutionId: string, status: string) {
-    const inst = await this.institutionModel.findByIdAndUpdate(
-      institutionId,
-      { status, isVerified: status === 'Active' || status === 'Verified' },
-      { new: true }
-    ).select('-passwordHash -otp -otpExpiry');
+  /** Facility profile with every job it has offered and everyone who works there. */
+  async getInstitutionDetail(id: string) {
+    const institution = await this.institutions.findById(id);
+    if (!institution) throw new NotFoundException('Institution not found');
+    const oid = new Types.ObjectId(id);
+    const [jobs, staff, payouts, reviews] = await Promise.all([
+      this.shiftService.jobsForInstitution(id),
+      this.shiftService.staffForInstitution(id),
+      this.payouts.aggregate([
+        { $match: { institutionId: oid } },
+        { $group: { _id: '$status', total: { $sum: '$amount' } } },
+      ]),
+      this.reviews.find({ revieweeId: oid }).sort({ createdAt: -1 }).limit(20),
+    ]);
+    return {
+      institution,
+      jobs,
+      staff,
+      payouts: Object.fromEntries(payouts.map((p) => [p._id, p.total])),
+      reviews,
+    };
+  }
+
+  async updateInstitutionStatus(id: string, dto: UpdateInstitutionStatusDto) {
+    const inst = await this.institutions.findByIdAndUpdate(
+      id,
+      {
+        status: dto.status,
+        isVerified: dto.status === 'Active',
+        reviewNotes: dto.notes ?? '',
+      },
+      { returnDocument: 'after' },
+    );
     if (!inst) throw new NotFoundException('Institution not found');
+
+    if (dto.status === 'Active') {
+      await this.shiftService.publishWaitingJobs(id);
+      await this.notifications.notify(
+        'institution',
+        id,
+        'Facility verified',
+        'Your facility is verified. Jobs you prepared are now live.',
+        'verification',
+      );
+    } else {
+      // Stop taking applications until the facility is back in good standing.
+      await this.shifts.updateMany(
+        { organizationId: new Types.ObjectId(id), status: 'Open' },
+        { status: 'PendingApproval' },
+      );
+      await this.notifications.notify(
+        'institution',
+        id,
+        dto.status === 'Rejected' ? 'Verification declined' : 'Account suspended',
+        dto.notes || 'Please contact MedShift support for details.',
+        'verification',
+      );
+    }
     return inst;
   }
 
   async getAllUsers() {
-    return this.userModel
-      .find()
-      .select('-passwordHash -otp -otpExpiry')
-      .sort({ createdAt: -1 })
-      .exec();
+    return this.users.find().sort({ createdAt: -1 }).exec();
   }
 
-  async updateUserVerification(userId: string, isVerified: boolean) {
-    const user = await this.userModel.findByIdAndUpdate(
-      userId,
-      { isVerified },
-      { new: true }
-    ).select('-passwordHash -otp -otpExpiry');
+  async getUserDetail(id: string) {
+    const user = await this.users.findById(id);
     if (!user) throw new NotFoundException('User not found');
+    const oid = new Types.ObjectId(id);
+    const org = {
+      path: 'shiftId',
+      select: '-accessCode -qrCodeData',
+      populate: { path: 'organizationId', select: 'name address logoUrl' },
+    };
+    const [applications, timesheets, verification, feePayments, reviews] =
+      await Promise.all([
+        this.applicants.find({ professionalId: oid }).populate(org).sort({ createdAt: -1 }),
+        this.timesheets.find({ professionalId: oid }).populate(org).sort({ createdAt: -1 }),
+        this.verifications
+          .find({ professionalId: oid })
+          .populate('licensingCouncilId')
+          .sort({ createdAt: -1 }),
+        this.fees.find({ userId: oid }).sort({ createdAt: -1 }),
+        this.reviews.find({ revieweeId: oid }).sort({ createdAt: -1 }).limit(20),
+      ]);
+    return { user, applications, timesheets, verification, feePayments, reviews };
+  }
+
+  async updateUserVerification(id: string, isVerified: boolean) {
+    const user = await this.users.findByIdAndUpdate(
+      id,
+      { isVerified, licenseStatus: isVerified ? 'Approved' : 'Rejected' },
+      { returnDocument: 'after' },
+    );
+    if (!user) throw new NotFoundException('User not found');
+    // A manual decision also settles any request still in the review queue.
+    await this.verifications.updateMany(
+      { professionalId: user._id, status: 'Pending' } as any,
+      { status: isVerified ? 'Approved' : 'Rejected' } as any,
+    );
+    return user;
+  }
+
+  async updateUserStatus(id: string, status: string) {
+    const user = await this.users.findOneAndUpdate(
+      { _id: id, status: { $nin: ['Deactivated', 'PendingVerification'] } },
+      { status },
+      { returnDocument: 'after' },
+    );
+    if (!user) {
+      throw new NotFoundException('User not found, or not yet active');
+    }
     return user;
   }
 
   async getAllShifts() {
-    return this.shiftModel
+    return this.shifts
       .find()
-      .populate('organizationId', 'name facilityType address')
+      .select('-accessCode -qrCodeData')
+      .populate('organizationId', 'name facilityType address logoUrl status rating')
+      .populate(
+        'assignedProfessionalId',
+        'firstName lastName profession profilePictureUrl rating',
+      )
       .sort({ createdAt: -1 })
       .exec();
   }
 
-  async approveShiftListing(shiftId: string) {
-    const shift = await this.shiftModel.findByIdAndUpdate(
-      shiftId,
-      { status: 'Open' },
-      { new: true }
-    );
-    if (!shift) throw new NotFoundException('Shift not found');
+  async approveShift(id: string) {
+    const shift = await this.shifts
+      .findOneAndUpdate(
+        { _id: id, status: { $in: ['Draft', 'PendingApproval'] } },
+        { status: 'Open' },
+        { returnDocument: 'after' },
+      )
+      .select('-accessCode -qrCodeData');
+    if (!shift) {
+      throw new NotFoundException('No job awaiting approval with that id');
+    }
     return shift;
   }
 }

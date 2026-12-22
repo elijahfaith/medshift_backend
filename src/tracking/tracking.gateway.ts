@@ -1,54 +1,64 @@
+import { InjectModel } from '@nestjs/mongoose';
+import { JwtService } from '@nestjs/jwt';
 import {
-  WebSocketGateway,
-  WebSocketServer,
-  SubscribeMessage,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
-  MessageBody,
   ConnectedSocket,
+  MessageBody,
+  OnGatewayConnection,
+  SubscribeMessage,
+  WebSocketGateway,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
+import { isValidObjectId, Model } from 'mongoose';
+import type { Socket } from 'socket.io';
+import { Shift, ShiftDocument } from '../shift/schemas/shift.schema';
 
+/**
+ * Live location for a filled shift. Connect with `auth: { token }`; only the hired
+ * professional and the facility may join a shift's room.
+ */
 @WebSocketGateway({ cors: { origin: '*' } })
-export class TrackingGateway
-  implements OnGatewayConnection, OnGatewayDisconnect
-{
-  @WebSocketServer()
-  server: Server;
+export class TrackingGateway implements OnGatewayConnection {
+  constructor(
+    @InjectModel(Shift.name) private readonly shifts: Model<ShiftDocument>,
+    private readonly jwt: JwtService,
+  ) {}
 
   handleConnection(client: Socket) {
-    console.log(`Client connected: ${client.id}`);
-  }
-
-  handleDisconnect(client: Socket) {
-    console.log(`Client disconnected: ${client.id}`);
+    try {
+      const { sub, role } = this.jwt.verify(client.handshake.auth?.token);
+      client.data = { userId: sub, role };
+    } catch {
+      client.disconnect(true);
+    }
   }
 
   @SubscribeMessage('join-shift-room')
-  handleJoinRoom(
-    @MessageBody()
-    data: { shiftId: string; role: 'professional' | 'institution' },
+  async joinRoom(
+    @MessageBody() data: { shiftId: string },
     @ConnectedSocket() client: Socket,
   ) {
-    const room = `shift_${data.shiftId}`;
-    void client.join(room);
-    console.log(`Client ${client.id} joined room ${room} as ${data.role}`);
-
-    // Notify the room that someone joined
-    void this.server
-      .to(room)
-      .emit('user-joined', { role: data.role, clientId: client.id });
+    const shift = isValidObjectId(data?.shiftId)
+      ? await this.shifts.findById(data.shiftId)
+      : null;
+    const { userId, role } = client.data;
+    const allowed =
+      shift?.status === 'Filled' &&
+      ((role === 'institution' && String(shift.organizationId) === userId) ||
+        (role === 'user' && String(shift.assignedProfessionalId) === userId));
+    if (!allowed) return { joined: false };
+    await client.join(`shift_${data.shiftId}`);
+    client.to(`shift_${data.shiftId}`).emit('user-joined', { role });
+    return { joined: true };
   }
 
   @SubscribeMessage('location-update')
-  handleLocationUpdate(
+  locationUpdate(
     @MessageBody()
     data: { shiftId: string; lat: number; lng: number; heading?: number },
     @ConnectedSocket() client: Socket,
   ) {
-    const room = `shift_${data.shiftId}`;
-    // Broadcast the location to everyone else in the room (e.g., the institution dashboard)
-    void client.to(room).emit('professional-location', {
+    const room = `shift_${data?.shiftId}`;
+    if (client.data.role !== 'user' || !client.rooms.has(room)) return;
+    client.to(room).emit('professional-location', {
       lat: data.lat,
       lng: data.lng,
       heading: data.heading,

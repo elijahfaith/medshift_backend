@@ -14,17 +14,40 @@ export class Shift {
   @Prop({ required: true })
   position: string;
 
-  @Prop({ required: true })
+  @Prop({ default: 'Locum', enum: ['Locum', 'FullTime'] })
+  listingType: string;
+
+  /** Locum pay. Zero for full-time roles, which use monthlySalary. */
+  @Prop({ default: 0 })
   hourlyRate: number;
 
-  @Prop({ required: true })
+  @Prop({ default: 0 })
+  monthlySalary: number;
+
+  @Prop({ default: 0 })
   estimatedTotal: number;
 
   @Prop({ required: true })
   startTime: Date;
 
-  @Prop({ required: true })
-  endTime: Date;
+  /** Always set for locum shifts; full-time roles are open-ended. */
+  @Prop()
+  endTime?: Date;
+
+  @Prop({ default: '' })
+  description: string;
+
+  @Prop({ default: '' })
+  whatsProvided: string;
+
+  @Prop({ default: '' })
+  howToGetThere: string;
+
+  @Prop({ default: '' })
+  overtimePolicy: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'User' })
+  assignedProfessionalId?: Types.ObjectId;
 
   @Prop({ default: false })
   isUrgent: boolean;
@@ -36,7 +59,7 @@ export class Shift {
   minYearsExperience: number;
 
   @Prop({ default: 'Draft' })
-  status: string; // Draft, Published, Open, Filled, Completed, Cancelled
+  status: string; // Draft, PendingApproval, Open, Filled, Completed, Cancelled
 
   @Prop({
     type: {
@@ -63,3 +86,5 @@ export class Shift {
 
 export const ShiftSchema = SchemaFactory.createForClass(Shift);
 ShiftSchema.index({ location: '2dsphere' });
+ShiftSchema.index({ status: 1, createdAt: -1 });
+ShiftSchema.index({ organizationId: 1, createdAt: -1 });

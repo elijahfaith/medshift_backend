@@ -1,36 +1,45 @@
-import { IsString, IsNumber, IsOptional, IsEnum, Min, Max, IsMongoId } from 'class-validator';
+import {
+  IsIn,
+  IsMongoId,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
+import { PaginationQueryDto } from '../../common/dto/pagination.dto';
 
+/** Who is reviewing whom follows from the shift and the signed-in account. */
 export class CreateReviewDto {
   @IsMongoId()
   shiftId: string;
-
-  @IsMongoId()
-  reviewerId: string;
-
-  @IsMongoId()
-  revieweeId: string;
 
   @IsNumber()
   @Min(1)
   @Max(5)
   rating: number;
 
-  @IsString()
   @IsOptional()
+  @IsString()
+  @MaxLength(1000)
   comment?: string;
-
-  @IsEnum(['InstitutionToPro', 'ProToInstitution'])
-  type: string;
 }
 
 export class UpdateReviewDto {
+  @IsOptional()
   @IsNumber()
   @Min(1)
   @Max(5)
-  @IsOptional()
   rating?: number;
 
-  @IsString()
   @IsOptional()
+  @IsString()
+  @MaxLength(1000)
   comment?: string;
+}
+
+export class ReviewQueryDto extends PaginationQueryDto {
+  @IsIn(['given', 'received'])
+  type: 'given' | 'received' = 'received';
 }

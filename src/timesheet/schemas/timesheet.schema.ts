@@ -23,6 +23,16 @@ export class Timesheet {
   @Prop({ default: 0 })
   calculatedEarnings: number;
 
+  /** Result of comparing the phone's position with the facility's at clock-in. */
+  @Prop({
+    default: 'NotCaptured',
+    enum: ['Verified', 'OutOfRange', 'NotCaptured'],
+  })
+  locationStatus: string;
+
+  @Prop()
+  clockInDistanceMeters?: number;
+
   @Prop({ default: 'PendingApproval' })
   status: string; // PendingApproval, Approved, Rejected, Paid
 }

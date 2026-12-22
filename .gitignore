@@ -32,3 +32,6 @@ Thumbs.db
 
 # NestJs
 .nest/
+
+# Local upload fallback
+/uploads

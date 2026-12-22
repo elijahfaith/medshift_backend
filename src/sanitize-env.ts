@@ -1,3 +1,10 @@
+// Local settings come from .env. Hosted environments such as Render set real variables, which win.
+try {
+  process.loadEnvFile();
+} catch {
+  // No .env file: nothing to load.
+}
+
 // Sanitize environment variables before any third-party library attempts to parse them
 if (process.env.CLOUDINARY_URL) {
   try {

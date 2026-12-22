@@ -1,98 +1,43 @@
 import {
+  BadRequestException,
   Injectable,
   UnauthorizedException,
-  BadRequestException,
 } from '@nestjs/common';
-import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { Connection, Model, Types } from 'mongoose';
+import { CloudinaryService } from '../../common/cloudinary/cloudinary.service';
+import { ChangePasswordDto } from '../../common/dto/password.dto';
+import { OtpService } from '../../common/otp/otp.service';
+import {
+  LoginDto,
+  ResetPasswordDto,
+  UpdateProfileDto,
+  UserRegisterDto,
+  VerifyOtpDto,
+} from './dto/user.dto';
 import { User, UserDocument } from './schemas/user.schema';
-import { UserRegisterDto, UserLoginDto, VerifyOtpDto, ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto, UpdateProfileDto } from './dto/user.dto';
 
 @Injectable()
 export class UserAuthService {
   constructor(
-    @InjectModel(User.name) private userModel: Model<UserDocument>,
-    private jwtService: JwtService,
+    @InjectModel(User.name) private readonly users: Model<UserDocument>,
+    @InjectConnection() private readonly connection: Connection,
+    private readonly jwt: JwtService,
+    private readonly otp: OtpService,
+    private readonly cloudinary: CloudinaryService,
   ) {}
 
-  async register(registerDto: UserRegisterDto) {
-    const existingUser = await this.userModel.findOne({
-      email: registerDto.email,
-    });
-    if (existingUser) {
-      throw new BadRequestException('Email is already taken.');
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(registerDto.password, salt);
-    
-    // Temporary development OTP since email is not yet configured
-    const devOtp = '123456';
-    const otpExpiry = new Date();
-    otpExpiry.setMinutes(otpExpiry.getMinutes() + 10); // Expires in 10 mins
-
-    const newUser = new this.userModel({
-      firstName: registerDto.firstName,
-      lastName: registerDto.lastName,
-      email: registerDto.email,
-      phoneNumber: registerDto.phone,
-      passwordHash,
-      status: 'PendingVerification',
-      profession: registerDto.profession || 'Registered Nurse',
-      specialty: registerDto.specialty || 'General',
-      otp: devOtp,
-      otpExpiry,
-    });
-
-    await newUser.save();
-
-    const payload = {
-      sub: newUser._id,
-      email: newUser.email,
-      role: 'user',
-      clientType: registerDto.clientType,
-    };
-    const token = this.jwtService.sign(payload);
-
+  private session(user: UserDocument) {
     return {
-      Token: token,
-      UserId: newUser._id,
-      Email: newUser.email,
-      FirstName: newUser.firstName,
-      LastName: newUser.lastName,
-      Status: newUser.status,
-      OTP: devOtp, // For mobile app to use for verification testing
+      Token: this.jwt.sign({ sub: user._id, email: user.email, role: 'user' }),
+      ...this.summary(user),
     };
   }
 
-  async verifyOtp(verifyOtpDto: VerifyOtpDto) {
-    const user = await this.userModel.findOne({ email: verifyOtpDto.email });
-    if (!user) {
-      throw new BadRequestException('Invalid email or OTP');
-    }
-
-    if (user.otp !== verifyOtpDto.otp || !user.otpExpiry || user.otpExpiry < new Date()) {
-      throw new BadRequestException('Invalid or expired OTP');
-    }
-
-    user.isVerified = true;
-    user.status = 'Active';
-    user.otp = undefined;
-    user.otpExpiry = undefined;
-    await user.save();
-
-    const payload = {
-      sub: user._id,
-      email: user.email,
-      role: 'user',
-    };
-    const token = this.jwtService.sign(payload);
-
+  private summary(user: UserDocument) {
     return {
-      message: 'Email verified successfully',
-      Token: token,
       UserId: user._id,
       Email: user.email,
       FirstName: user.firstName,
@@ -101,154 +46,279 @@ export class UserAuthService {
     };
   }
 
-  async forgotPassword(forgotPasswordDto: ForgotPasswordDto) {
-    const user = await this.userModel.findOne({ email: forgotPasswordDto.email });
-    if (!user) {
-      // Return success even if user not found to prevent email enumeration
-      return { message: 'If an account with that email exists, an OTP has been sent.' };
+  /** Creates the account and emails a code. A session is only issued once the code is confirmed. */
+  async register(dto: UserRegisterDto) {
+    this.otp.assertCanDeliver();
+    if (await this.users.exists({ email: dto.email })) {
+      throw new BadRequestException('Email is already taken.');
     }
+    const user = new this.users({
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      email: dto.email,
+      phoneNumber: dto.phone,
+      passwordHash: await bcrypt.hash(dto.password, 10),
+      status: 'PendingVerification',
+      profession: dto.profession || 'Registered Nurse',
+      specialty: dto.specialty || '',
+    });
+    try {
+      const code = await this.otp.issue(user, 'verify your email address');
+      return { ...this.summary(user), ...(code && { OTP: code }) };
+    } catch (e) {
+      // Without its code the account is unusable, so let them sign up again.
+      await this.users.deleteOne({ _id: user._id });
+      throw e;
+    }
+  }
 
-    const devOtp = '123456'; // Mock OTP
-    const otpExpiry = new Date();
-    otpExpiry.setMinutes(otpExpiry.getMinutes() + 10);
+  async verifyOtp(dto: VerifyOtpDto) {
+    const user = await this.users.findOne({ email: dto.email });
+    await this.otp.consume(user, dto.otp);
+    if (user!.status === 'PendingVerification') user!.status = 'Active';
+    await user!.save();
+    return { message: 'Email verified successfully', ...this.session(user!) };
+  }
 
-    user.otp = devOtp;
-    user.otpExpiry = otpExpiry;
-    await user.save();
-
-    return { 
-      message: 'OTP sent successfully',
-      OTP: devOtp // For development only
+  /** Same reply whether or not the account exists, so emails cannot be enumerated. */
+  async sendCode(email: string, purpose: 'reset' | 'verify') {
+    const user = await this.users.findOne({ email });
+    const eligible =
+      user &&
+      !['Suspended', 'Deactivated'].includes(user.status) &&
+      (purpose === 'reset' || user.status === 'PendingVerification');
+    const code = eligible
+      ? await this.otp.issue(
+          user,
+          purpose === 'reset'
+            ? 'reset your password'
+            : 'verify your email address',
+        )
+      : undefined;
+    return {
+      message: 'If the account exists, a code has been sent to its email.',
+      ...(code && { OTP: code }),
     };
   }
 
-  async resetPassword(resetDto: ResetPasswordDto) {
-    const user = await this.userModel.findOne({ email: resetDto.email });
-    if (!user) {
-      throw new BadRequestException('Invalid email or OTP');
-    }
-
-    if (user.otp !== resetDto.otp || !user.otpExpiry || user.otpExpiry < new Date()) {
-      throw new BadRequestException('Invalid or expired OTP');
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(resetDto.newPassword, salt);
-
-    user.passwordHash = passwordHash;
-    user.otp = undefined;
-    user.otpExpiry = undefined;
-    await user.save();
-
+  async resetPassword(dto: ResetPasswordDto) {
+    const user = await this.users.findOne({ email: dto.email });
+    await this.otp.consume(user, dto.otp);
+    user!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    // Receiving the code proves ownership of the address.
+    if (user!.status === 'PendingVerification') user!.status = 'Active';
+    await user!.save();
     return { message: 'Password reset successfully' };
   }
 
-  async login(loginDto: UserLoginDto) {
-    const user = await this.userModel.findOne({ email: loginDto.email });
-    if (!user || !user.passwordHash || !loginDto.password) {
+  async login(dto: LoginDto) {
+    const user = await this.users.findOne({ email: dto.email });
+    if (!user || !(await bcrypt.compare(dto.password, user.passwordHash))) {
       throw new UnauthorizedException('Invalid credentials.');
     }
-
-    const isMatch = await bcrypt.compare(loginDto.password, user.passwordHash);
-    if (!isMatch) {
-      throw new UnauthorizedException('Invalid credentials.');
-    }
-
-    if (user.status === 'Suspended' || user.status === 'Deactivated') {
+    if (['Suspended', 'Deactivated'].includes(user.status)) {
       throw new UnauthorizedException('Account is suspended or deactivated.');
     }
-
-    let currentOtp = undefined;
     if (user.status === 'PendingVerification') {
-      const devOtp = '123456';
-      const otpExpiry = new Date();
-      otpExpiry.setMinutes(otpExpiry.getMinutes() + 10);
-      user.otp = devOtp;
-      user.otpExpiry = otpExpiry;
-      await user.save();
-      currentOtp = devOtp;
+      const code = await this.otp.issue(user, 'verify your email address');
+      return { ...this.summary(user), ...(code && { OTP: code }) };
     }
+    return this.session(user);
+  }
 
-    const payload = {
-      sub: user._id,
-      email: user.email,
-      role: 'user',
-      clientType: loginDto.clientType,
-    };
-    const token = this.jwtService.sign(payload);
-
-    return {
-      Token: token,
-      UserId: user._id,
-      Email: user.email,
-      FirstName: user.firstName,
-      LastName: user.lastName,
-      Status: user.status,
-      ...(currentOtp && { OTP: currentOtp }),
-    };
+  private async load(userId: string): Promise<UserDocument> {
+    const user = await this.users.findById(userId);
+    if (!user) throw new UnauthorizedException('User not found');
+    return user;
   }
 
   async getProfile(userId: string) {
-    const user = await this.userModel.findById(userId);
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
+    return this.present(await this.load(userId));
+  }
 
+  private present(user: UserDocument) {
+    const steps = [
+      { key: 'photo', label: 'Add a profile photo', done: !!user.profilePictureUrl },
+      {
+        key: 'details',
+        label: 'Complete your professional details',
+        done: !!(user.phoneNumber && user.profession && user.specialty && user.city),
+      },
+      { key: 'cv', label: 'Upload your CV', done: !!user.cvUrl },
+      {
+        key: 'license',
+        label: 'Submit your practising licence',
+        done: ['Pending', 'Approved'].includes(user.licenseStatus),
+      },
+      {
+        key: 'fee',
+        label: 'Pay the one-time registration fee',
+        done: !!user.hasPaidRegistrationFee,
+      },
+    ];
     return {
       id: user._id,
       firstName: user.firstName,
       lastName: user.lastName,
       email: user.email,
-      phoneNumber: user.phoneNumber || (user as any).phone,
+      phoneNumber: user.phoneNumber || '',
       profilePictureUrl: user.profilePictureUrl || null,
       cvUrl: user.cvUrl || null,
-      hasPaidRegistrationFee: user.hasPaidRegistrationFee || false,
+      bio: user.bio || '',
+      city: user.city || '',
+      hasPaidRegistrationFee: !!user.hasPaidRegistrationFee,
+      registrationFeePaidAt: user.registrationFeePaidAt || null,
+      profileCompletion: {
+        percent: Math.round(
+          (steps.filter((s) => s.done).length / steps.length) * 100,
+        ),
+        steps,
+      },
       professionalDetails: {
         id: user._id,
-        profession: user.profession || 'Registered Nurse',
-        specialty: user.specialty || 'General',
-        isVerified: user.isVerified || false,
-        isListed: user.isListed || false,
-        rating: user.rating || 0.0,
-        shiftsCompleted: user.shiftsCompleted || 0
-      }
+        profession: user.profession || '',
+        specialty: user.specialty || '',
+        yearsOfExperience: user.yearsOfExperience || 0,
+        licenseNumber: user.licenseNumber || '',
+        licensingCouncil: user.licensingCouncil || '',
+        licenseStatus: user.licenseStatus || 'NotSubmitted',
+        isVerified: user.licenseStatus === 'Approved',
+        isListed: !!user.isListed,
+        rating: user.rating || 0,
+        totalReviews: user.totalReviews || 0,
+        shiftsCompleted: user.shiftsCompleted || 0,
+      },
     };
   }
 
-  async updateProfile(userId: string, updateDto: UpdateProfileDto) {
-    const user = await this.userModel.findById(userId);
-    if (!user) {
-      throw new UnauthorizedException('User not found');
+  async updateProfile(userId: string, dto: UpdateProfileDto) {
+    const user = await this.load(userId);
+    const { phone, yearsOfExperience, bio, city, specialty, ...required } = dto;
+    for (const [key, value] of Object.entries({ ...required, phoneNumber: phone })) {
+      if (typeof value === 'string' && value.trim()) user.set(key, value.trim());
     }
-
-    if (updateDto.firstName !== undefined && updateDto.firstName.trim() !== '') user.firstName = updateDto.firstName.trim();
-    if (updateDto.lastName !== undefined && updateDto.lastName.trim() !== '') user.lastName = updateDto.lastName.trim();
-    if (updateDto.phone !== undefined && updateDto.phone.trim() !== '') user.phoneNumber = updateDto.phone.trim();
-    if (updateDto.profession !== undefined && updateDto.profession.trim() !== '') user.profession = updateDto.profession.trim();
-    if (updateDto.specialty !== undefined && updateDto.specialty.trim() !== '') user.specialty = updateDto.specialty.trim();
-    if (updateDto.profilePictureUrl !== undefined) user.profilePictureUrl = updateDto.profilePictureUrl || '';
-    if (updateDto.cvUrl !== undefined) user.cvUrl = updateDto.cvUrl || '';
-    if (updateDto.hasPaidRegistrationFee !== undefined) user.hasPaidRegistrationFee = updateDto.hasPaidRegistrationFee;
-    if (updateDto.isListed !== undefined) user.isListed = updateDto.isListed;
-
+    for (const [key, value] of Object.entries({ bio, city, specialty })) {
+      if (value !== undefined) user.set(key, value.trim());
+    }
+    if (yearsOfExperience !== undefined) {
+      user.yearsOfExperience = yearsOfExperience;
+    }
     await user.save();
-    return this.getProfile(userId);
+    return this.present(user);
   }
 
-  async changePassword(userId: string, changePasswordDto: ChangePasswordDto) {
-    const user = await this.userModel.findById(userId);
-    if (!user) {
-      throw new UnauthorizedException('User not found');
-    }
-
-    const isPasswordValid = await bcrypt.compare(changePasswordDto.currentPassword, user.passwordHash);
-    if (!isPasswordValid) {
-      throw new BadRequestException('Invalid current password');
-    }
-
-    user.passwordHash = await bcrypt.hash(changePasswordDto.newPassword, 10);
+  async setFile(
+    userId: string,
+    field: 'profilePictureUrl' | 'cvUrl',
+    url: string,
+  ) {
+    const user = await this.load(userId);
+    const previous = user[field];
+    user[field] = url;
     await user.save();
+    if (previous) await this.cloudinary.destroyByUrl(previous);
+  }
 
+  async changePassword(userId: string, dto: ChangePasswordDto) {
+    const user = await this.load(userId);
+    if (!(await bcrypt.compare(dto.currentPassword, user.passwordHash))) {
+      throw new BadRequestException('Your current password is incorrect.');
+    }
+    user.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    await user.save();
     return { message: 'Password changed successfully' };
+  }
+
+  /** Everything held about the account, for data-access requests. */
+  async exportData(userId: string) {
+    const id = new Types.ObjectId(userId);
+    const all = (name: string, filter: any) =>
+      this.connection.collection(name).find(filter).toArray();
+    const [applications, timesheets, transactions, withdrawals, reviews, verificationRequests, reports] =
+      await Promise.all([
+        all('shiftapplicants', { professionalId: id }),
+        all('timesheets', { professionalId: id }),
+        all('transactions', { userId: id }),
+        all('withdrawals', { userId: id }),
+        all('reviews', { $or: [{ reviewerId: id }, { revieweeId: id }] }),
+        all('verificationrequests', { professionalId: id }),
+        all('reports', { reporterId: id }),
+      ]);
+    return {
+      exportedAt: new Date(),
+      profile: await this.getProfile(userId),
+      applications,
+      timesheets,
+      transactions,
+      withdrawals,
+      reviews,
+      verificationRequests,
+      reports,
+    };
+  }
+
+  /**
+   * Erases personal data. Work and payment records stay, detached from any identity,
+   * because facilities and MedShift must keep them for accounting.
+   */
+  async deleteAccount(userId: string, password: string) {
+    const user = await this.load(userId);
+    if (!(await bcrypt.compare(password, user.passwordHash))) {
+      throw new BadRequestException('Your password is incorrect.');
+    }
+    const id = user._id as Types.ObjectId;
+    const [wallet, openWithdrawal, openTimesheet] = await Promise.all([
+      this.connection.collection('wallets').findOne({ userId: id }),
+      this.connection
+        .collection('withdrawals')
+        .findOne({ userId: id, status: 'Processing' }),
+      this.connection
+        .collection('timesheets')
+        .findOne({ professionalId: id, status: 'PendingApproval' }),
+    ]);
+    if (
+      openWithdrawal ||
+      openTimesheet ||
+      (wallet && (wallet.balance > 0 || wallet.pendingBalance > 0))
+    ) {
+      throw new BadRequestException(
+        'You still have earnings, a withdrawal or a shift being processed. Settle these first so you do not lose money, then delete your account.',
+      );
+    }
+
+    const requests = await this.connection
+      .collection('verificationrequests')
+      .find({ professionalId: id })
+      .toArray();
+    await Promise.all(
+      [user.profilePictureUrl, user.cvUrl, ...requests.map((r) => r.documentUrl)].map(
+        (url) => this.cloudinary.destroyByUrl(url),
+      ),
+    );
+    await Promise.all([
+      this.connection.collection('verificationrequests').deleteMany({ professionalId: id }),
+      this.connection.collection('notifications').deleteMany({ recipientId: id }),
+      this.connection
+        .collection('shiftapplicants')
+        .deleteMany({ professionalId: id, status: { $ne: 'Hired' } }),
+      this.connection.collection('withdrawals').updateMany(
+        { userId: id },
+        { $set: { accountName: 'Deleted', accountNumber: 'Deleted' } },
+      ),
+      this.connection
+        .collection('reports')
+        .updateMany({ reporterId: id }, { $set: { reporterName: 'Deleted user' } }),
+      this.users.replaceOne(
+        { _id: id },
+        {
+          email: `deleted-${userId}@deleted.invalid`,
+          passwordHash: await bcrypt.hash(`${Math.random()}${Date.now()}`, 10),
+          firstName: 'Deleted',
+          lastName: 'User',
+          status: 'Deactivated',
+        } as any,
+      ),
+    ]);
+    return { message: 'Your account and personal data have been deleted.' };
   }
 }

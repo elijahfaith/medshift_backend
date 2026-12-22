@@ -1,87 +1,143 @@
-import { Controller, Post, Get, Put, Body, Param, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { IsObjectIdPipe } from '@nestjs/mongoose';
+import { Throttle } from '@nestjs/throttler';
+import { ChangePasswordDto } from '../../common/dto/password.dto';
+import { Auth, CurrentActor } from '../guards/auth.decorator';
+import type { Actor } from '../guards/auth.decorator';
+import {
+  EmailDto,
+  LoginDto,
+  ResetPasswordDto,
+  VerifyOtpDto,
+} from '../user/dto/user.dto';
 import { AdminAuthService } from './admin.service';
-import { AdminRegisterDto, AdminLoginDto, VerifyOtpDto, ForgotPasswordDto, ResetPasswordDto } from './dto/admin.dto';
-import { JwtAuthGuard } from '../guards/jwt-auth.guard';
-import { RolesGuard } from '../guards/roles.guard';
+import {
+  AdminRegisterDto,
+  CreateAdminDto,
+  UpdateInstitutionStatusDto,
+  UpdateUserStatusDto,
+  UpdateUserVerificationDto,
+} from './dto/admin.dto';
 
 @Controller('auth/admin')
 export class AdminAuthController {
-  constructor(private readonly adminAuthService: AdminAuthService) {}
+  constructor(private readonly service: AdminAuthService) {}
 
+  /** First admin only, guarded by ADMIN_SETUP_KEY. Later admins are added by an admin. */
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('register')
-  async register(@Body() registerDto: AdminRegisterDto) {
-    return this.adminAuthService.register(registerDto);
+  register(@Body() dto: AdminRegisterDto) {
+    return this.service.registerFirstAdmin(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('login')
-  async login(@Body() loginDto: AdminLoginDto) {
-    return this.adminAuthService.login(loginDto);
+  login(@Body() dto: LoginDto) {
+    return this.service.login(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('verify-otp')
-  async verifyOtp(@Body() verifyOtpDto: VerifyOtpDto) {
-    return this.adminAuthService.verifyOtp(verifyOtpDto);
+  verifyOtp(@Body() dto: VerifyOtpDto) {
+    return this.service.verifyOtp(dto);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('forgot-password')
-  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
-    return this.adminAuthService.forgotPassword(forgotPasswordDto);
+  forgotPassword(@Body() dto: EmailDto) {
+    return this.service.forgotPassword(dto.email);
   }
 
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('reset-password')
-  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
-    return this.adminAuthService.resetPassword(resetPasswordDto);
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.service.resetPassword(dto);
   }
 
-  // ==========================================
-  // PROTECTED ADMIN APIS
-  // ==========================================
+  @Auth('admin')
+  @Put('change-password')
+  changePassword(@CurrentActor() actor: Actor, @Body() dto: ChangePasswordDto) {
+    return this.service.changePassword(actor.userId, dto);
+  }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
+  @Get('admins')
+  admins() {
+    return this.service.listAdmins();
+  }
+
+  @Auth('admin')
+  @Post('admins')
+  createAdmin(@Body() dto: CreateAdminDto) {
+    return this.service.createAdmin(dto);
+  }
+
+  @Auth('admin')
   @Get('dashboard/stats')
-  async getStats() {
-    return this.adminAuthService.getDashboardOverview();
+  stats() {
+    return this.service.getDashboardOverview();
   }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
   @Get('institutions')
-  async getInstitutions() {
-    return this.adminAuthService.getAllInstitutions();
+  institutions() {
+    return this.service.getAllInstitutions();
   }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
+  @Get('institution/:id')
+  institution(@Param('id', IsObjectIdPipe) id: string) {
+    return this.service.getInstitutionDetail(id);
+  }
+
+  @Auth('admin')
   @Put('institution/:id/status')
-  async updateInstitutionStatus(
-    @Param('id') id: string,
-    @Body('status') status: string,
+  institutionStatus(
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateInstitutionStatusDto,
   ) {
-    return this.adminAuthService.updateInstitutionStatus(id, status);
+    return this.service.updateInstitutionStatus(id, dto);
   }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
   @Get('users')
-  async getUsers() {
-    return this.adminAuthService.getAllUsers();
+  users() {
+    return this.service.getAllUsers();
   }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
+  @Get('user/:id')
+  user(@Param('id', IsObjectIdPipe) id: string) {
+    return this.service.getUserDetail(id);
+  }
+
+  @Auth('admin')
   @Put('user/:id/verify')
-  async updateUserVerification(
-    @Param('id') id: string,
-    @Body('isVerified') isVerified: boolean,
+  verifyUser(
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateUserVerificationDto,
   ) {
-    return this.adminAuthService.updateUserVerification(id, isVerified);
+    return this.service.updateUserVerification(id, dto.isVerified);
   }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
+  @Put('user/:id/status')
+  userStatus(
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateUserStatusDto,
+  ) {
+    return this.service.updateUserStatus(id, dto.status);
+  }
+
+  @Auth('admin')
   @Get('shifts')
-  async getShifts() {
-    return this.adminAuthService.getAllShifts();
+  shifts() {
+    return this.service.getAllShifts();
   }
 
-  @UseGuards(JwtAuthGuard, new RolesGuard('admin'))
+  @Auth('admin')
   @Put('shift/:id/approve')
-  async approveShift(@Param('id') id: string) {
-    return this.adminAuthService.approveShiftListing(id);
+  approveShift(@Param('id', IsObjectIdPipe) id: string) {
+    return this.service.approveShift(id);
   }
 }

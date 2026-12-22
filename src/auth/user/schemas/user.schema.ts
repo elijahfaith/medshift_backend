@@ -35,8 +35,33 @@ export class User {
   @Prop({ default: '' })
   specialty: string;
 
+  @Prop({ default: 0 })
+  yearsOfExperience: number;
+
+  @Prop({ default: '' })
+  bio: string;
+
+  @Prop({ default: '' })
+  city: string;
+
+  @Prop()
+  registrationFeePaidAt?: Date;
+
+  /** True once an admin has approved the professional licence. */
   @Prop({ default: false })
   isVerified: boolean;
+
+  @Prop({
+    default: 'NotSubmitted',
+    enum: ['NotSubmitted', 'Pending', 'Approved', 'Rejected'],
+  })
+  licenseStatus: string;
+
+  @Prop({ default: '' })
+  licenseNumber: string;
+
+  @Prop({ default: '' })
+  licensingCouncil: string;
 
   @Prop({ default: false })
   isListed: boolean;
@@ -58,6 +83,20 @@ export class User {
 
   @Prop()
   otpExpiry?: Date;
+
+  @Prop({ default: 0 })
+  otpAttempts?: number;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
+
+/** Never let credentials leave the API, whichever query loaded the document. */
+UserSchema.set('toJSON', {
+  transform: (_doc: unknown, ret: any) => {
+    delete ret.passwordHash;
+    delete ret.otp;
+    delete ret.otpExpiry;
+    delete ret.otpAttempts;
+    return ret;
+  },
+});

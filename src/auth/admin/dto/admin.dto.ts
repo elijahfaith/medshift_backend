@@ -1,13 +1,15 @@
 import {
+  IsBoolean,
   IsEmail,
+  IsIn,
   IsNotEmpty,
-  IsString,
-  MinLength,
-  Matches,
   IsOptional,
+  IsString,
+  MaxLength,
 } from 'class-validator';
+import { IsStrongPassword } from '../../../common/dto/password.dto';
 
-export class AdminRegisterDto {
+export class CreateAdminDto {
   @IsNotEmpty()
   @IsString()
   firstName: string;
@@ -16,71 +18,40 @@ export class AdminRegisterDto {
   @IsString()
   lastName: string;
 
-  @IsNotEmpty()
   @IsEmail()
   email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  phone: string;
-
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
-  password: string;
 
   @IsOptional()
   @IsString()
-  clientType: string;
+  phone?: string;
+
+  @IsStrongPassword()
+  password: string;
 }
 
-export class AdminLoginDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
+export class AdminRegisterDto extends CreateAdminDto {
+  /** Must match ADMIN_SETUP_KEY on the server. Only used to create the first admin. */
   @IsNotEmpty()
   @IsString()
-  password: string;
+  setupKey: string;
+}
+
+export class UpdateInstitutionStatusDto {
+  @IsIn(['Active', 'Rejected', 'Suspended'])
+  status: 'Active' | 'Rejected' | 'Suspended';
 
   @IsOptional()
   @IsString()
-  clientType: string;
+  @MaxLength(500)
+  notes?: string;
 }
 
-export class VerifyOtpDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  otp: string;
+export class UpdateUserStatusDto {
+  @IsIn(['Active', 'Suspended'])
+  status: 'Active' | 'Suspended';
 }
 
-export class ForgotPasswordDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-}
-
-export class ResetPasswordDto {
-  @IsNotEmpty()
-  @IsEmail()
-  email: string;
-
-  @IsNotEmpty()
-  @IsString()
-  otp: string;
-
-  @IsNotEmpty()
-  @MinLength(8, { message: 'Password must be at least 8 characters.' })
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^a-zA-Z\d]).{8,}$/, {
-    message:
-      'Password must have at least one lowercase, one uppercase, one number and one special character.',
-  })
-  newPassword: string;
+export class UpdateUserVerificationDto {
+  @IsBoolean()
+  isVerified: boolean;
 }

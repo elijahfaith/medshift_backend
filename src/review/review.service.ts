@@ -1,121 +1,142 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { Review, ReviewDocument } from './schemas/review.schema';
+import { assertSelfOrAdmin } from '../auth/guards/auth.decorator';
+import type { Actor } from '../auth/guards/auth.decorator';
+import {
+  Institution,
+  InstitutionDocument,
+} from '../auth/institution/schemas/institution.schema';
 import { User, UserDocument } from '../auth/user/schemas/user.schema';
-import { Institution, InstitutionDocument } from '../auth/institution/schemas/institution.schema';
-import { CreateReviewDto, UpdateReviewDto } from './dto/review.dto';
-import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { paginate } from '../common/dto/pagination.dto';
+import { NotificationService } from '../notification/notification.service';
+import { Shift, ShiftDocument } from '../shift/schemas/shift.schema';
+import {
+  CreateReviewDto,
+  ReviewQueryDto,
+  UpdateReviewDto,
+} from './dto/review.dto';
+import { Review, ReviewDocument } from './schemas/review.schema';
 
 @Injectable()
 export class ReviewService {
-  private readonly logger = new Logger(ReviewService.name);
-
   constructor(
-    @InjectModel(Review.name) private reviewModel: Model<ReviewDocument>,
-    @InjectModel(User.name) private userModel: Model<UserDocument>,
-    @InjectModel(Institution.name) private institutionModel: Model<InstitutionDocument>,
+    @InjectModel(Review.name) private readonly reviews: Model<ReviewDocument>,
+    @InjectModel(User.name) private readonly users: Model<UserDocument>,
+    @InjectModel(Institution.name)
+    private readonly institutions: Model<InstitutionDocument>,
+    @InjectModel(Shift.name) private readonly shifts: Model<ShiftDocument>,
+    private readonly notifications: NotificationService,
   ) {}
 
-  async createReview(createDto: CreateReviewDto) {
-    const review = new this.reviewModel(createDto);
-    await review.save();
-    
-    // Update reputation asynchronously
-    this._updateReputation(createDto.revieweeId, createDto.type as 'InstitutionToPro' | 'ProToInstitution');
-    
-    return review;
-  }
-
-  async getReviewsByUser(
-    userId: string,
-    type: 'given' | 'received',
-    paginationQuery: PaginationQueryDto,
-  ) {
-    const { page = 1, limit = 10 } = paginationQuery;
-    const skip = (page - 1) * limit;
-
-    const query =
-      type === 'given'
-        ? { reviewerId: new Types.ObjectId(userId) }
-        : { revieweeId: new Types.ObjectId(userId) };
-
-    const [data, total] = await Promise.all([
-      this.reviewModel
-        .find(query)
-        .populate('shiftId')
-        .skip(skip)
-        .limit(limit)
-        .sort({ createdAt: -1 })
-        .exec(),
-      this.reviewModel.countDocuments(query).exec(),
-    ]);
-
-    return {
-      data,
-      total,
-      page,
-      lastPage: Math.ceil(total / limit),
-    };
-  }
-
-  async updateReview(id: string, updateDto: UpdateReviewDto) {
-    const review = await this.reviewModel
-      .findByIdAndUpdate(id, updateDto, { new: true })
-      .exec();
-    if (!review) throw new NotFoundException('Review not found');
-
-    this._updateReputation(review.revieweeId.toString(), review.type as 'InstitutionToPro' | 'ProToInstitution');
-
-    return review;
-  }
-
-  private async _updateReputation(revieweeId: string, type: 'InstitutionToPro' | 'ProToInstitution') {
-    try {
-      const stats = await this.reviewModel.aggregate([
-        { $match: { revieweeId: new Types.ObjectId(revieweeId) } },
-        {
-          $group: {
-            _id: '$revieweeId',
-            averageRating: { $avg: '$rating' },
-            totalReviews: { $sum: 1 },
-          },
-        },
-      ]);
-
-      if (stats.length > 0) {
-        const { averageRating, totalReviews } = stats[0];
-        const avg = Math.round(averageRating * 10) / 10; // 1 decimal place
-
-        if (type === 'InstitutionToPro') {
-          await this.userModel.findByIdAndUpdate(revieweeId, {
-            rating: avg,
-            totalReviews: totalReviews,
-          });
-
-          // PUSH NOTIFICATION LOGIC PLACEHOLDER
-          // TODO: Configure Firebase Service Account for FCM
-          // const user = await this.userModel.findById(revieweeId);
-          // if (user && user.fcmToken) {
-          //   await firebaseAdmin.messaging().send({
-          //     token: user.fcmToken,
-          //     notification: {
-          //       title: 'New Review Received!',
-          //       body: 'A hospital just left a review on your profile.',
-          //     },
-          //   });
-          // }
-          this.logger.log(`Placeholder: Push notification sent to user ${revieweeId} for new review.`);
-          
-        } else if (type === 'ProToInstitution') {
-          await this.institutionModel.findByIdAndUpdate(revieweeId, {
-            rating: avg,
-            totalReviews: totalReviews,
-          });
-        }
-      }
-    } catch (e) {
-      this.logger.error('Failed to update reputation', e);
+  async createReview(actor: Actor, dto: CreateReviewDto) {
+    const shift = await this.shifts.findById(dto.shiftId);
+    const byFacility = actor.role === 'institution';
+    const reviewer = byFacility
+      ? shift?.organizationId
+      : shift?.assignedProfessionalId;
+    const reviewee = byFacility
+      ? shift?.assignedProfessionalId
+      : shift?.organizationId;
+    if (!shift || !reviewee || String(reviewer) !== actor.userId) {
+      throw new NotFoundException('You did not take part in this shift.');
     }
+    if (shift.status !== 'Completed') {
+      throw new BadRequestException('You can leave a review once the shift is completed.');
+    }
+    let review: ReviewDocument;
+    try {
+      review = await this.reviews.create({
+        shiftId: shift._id,
+        reviewerId: reviewer,
+        revieweeId: reviewee,
+        rating: dto.rating,
+        comment: dto.comment?.trim(),
+        type: byFacility ? 'InstitutionToPro' : 'ProToInstitution',
+      });
+    } catch (e: any) {
+      if (e?.code === 11000) {
+        throw new ConflictException('You have already reviewed this shift.');
+      }
+      throw e;
+    }
+    await this.updateReputation(review);
+    await this.notifications.notify(
+      byFacility ? 'user' : 'institution',
+      reviewee,
+      'New review',
+      `You received a ${dto.rating}-star review for ${shift.position}.`,
+      'reviews',
+    );
+    return review;
+  }
+
+  async getReviewsByUser(actor: Actor, userId: string, query: ReviewQueryDto) {
+    assertSelfOrAdmin(actor, userId);
+    const id = new Types.ObjectId(userId);
+    const filter =
+      query.type === 'given' ? { reviewerId: id } : { revieweeId: id };
+    return paginate(
+      query,
+      async (skip, limit) => {
+        const rows = await this.reviews
+          .find(filter)
+          .populate({
+            path: 'shiftId',
+            select: 'position department startTime organizationId assignedProfessionalId',
+            populate: [
+              { path: 'organizationId', select: 'name logoUrl' },
+              {
+                path: 'assignedProfessionalId',
+                select: 'firstName lastName profession profilePictureUrl',
+              },
+            ],
+          })
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit);
+        return rows.map((row) => {
+          const shift: any = row.shiftId;
+          const pro = shift?.assignedProfessionalId;
+          return {
+            ...row.toJSON(),
+            hospitalName: shift?.organizationId?.name ?? 'Facility',
+            professionalName: pro
+              ? `${pro.firstName} ${pro.lastName}`
+              : 'Professional',
+          };
+        });
+      },
+      () => this.reviews.countDocuments(filter).exec(),
+    );
+  }
+
+  async updateReview(actor: Actor, id: string, dto: UpdateReviewDto) {
+    const review = await this.reviews.findOneAndUpdate(
+      { _id: id, reviewerId: new Types.ObjectId(actor.userId) },
+      dto,
+      { returnDocument: 'after' },
+    );
+    if (!review) throw new NotFoundException('Review not found');
+    await this.updateReputation(review);
+    return review;
+  }
+
+  private async updateReputation(review: ReviewDocument) {
+    const [stats] = await this.reviews.aggregate([
+      { $match: { revieweeId: review.revieweeId } },
+      { $group: { _id: null, rating: { $avg: '$rating' }, total: { $sum: 1 } } },
+    ]);
+    const target: Model<any> =
+      review.type === 'InstitutionToPro' ? this.users : this.institutions;
+    await target.updateOne(
+      { _id: review.revieweeId },
+      { rating: Math.round(stats.rating * 10) / 10, totalReviews: stats.total },
+    );
   }
 }

@@ -1,75 +1,115 @@
-import { Controller, Get, Post, Put, Body, Param, Query } from '@nestjs/common';
-import { ShiftService } from './shift.service';
-import { CreateShiftDto, UpdateShiftDto } from './dto/shift.dto';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { IsObjectIdPipe } from '@nestjs/mongoose';
+import { Auth, CurrentActor } from '../auth/guards/auth.decorator';
+import type { Actor } from '../auth/guards/auth.decorator';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import {
+  CreateShiftDto,
+  NearbyShiftQueryDto,
+  ShiftQueryDto,
+  UpdateApplicationDto,
+  UpdateShiftDto,
+} from './dto/shift.dto';
+import { ShiftService } from './shift.service';
 
 @Controller('shift')
 export class ShiftController {
-  constructor(private readonly shiftService: ShiftService) {}
+  constructor(private readonly service: ShiftService) {}
 
+  @Auth('institution')
   @Post()
-  async create(@Body() createDto: CreateShiftDto) {
-    return this.shiftService.createShift(createDto);
-  }
-
-  @Get('nearby')
-  async findNearby(
-    @Query('lat') lat: number,
-    @Query('lng') lng: number,
-    @Query('radius') radius?: number,
-    @Query() paginationQuery: PaginationQueryDto = { page: 1, limit: 10 },
-  ) {
-    return this.shiftService.getNearbyShifts(
-      Number(lat),
-      Number(lng),
-      radius ? Number(radius) : undefined,
-      paginationQuery,
-    );
+  create(@CurrentActor() actor: Actor, @Body() dto: CreateShiftDto) {
+    return this.service.createShift(actor.userId, dto);
   }
 
   @Get()
-  async findAll(@Query() paginationQuery: PaginationQueryDto) {
-    return this.shiftService.getShifts(paginationQuery);
+  findAll(@Query() query: ShiftQueryDto) {
+    return this.service.getShifts(query);
   }
 
+  @Get('nearby')
+  findNearby(@Query() query: NearbyShiftQueryDto) {
+    return this.service.getNearbyShifts(query);
+  }
+
+  @Auth('institution', 'admin')
   @Get('institution/:id')
-  async findByInstitution(
-    @Param('id') institutionId: string,
-    @Query() paginationQuery: PaginationQueryDto,
+  findByInstitution(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Query() query: PaginationQueryDto,
   ) {
-    return this.shiftService.getShiftsByInstitution(institutionId, paginationQuery);
+    return this.service.getShiftsByInstitution(actor, id, query);
+  }
+
+  @Auth('institution', 'admin')
+  @Get('institution/:id/staff')
+  staff(@CurrentActor() actor: Actor, @Param('id', IsObjectIdPipe) id: string) {
+    return this.service.getStaff(actor, id);
+  }
+
+  /** Every application the professional has made, newest first. */
+  @Auth('user', 'admin')
+  @Get('upcoming/:professionalId')
+  applications(
+    @CurrentActor() actor: Actor,
+    @Param('professionalId', IsObjectIdPipe) id: string,
+  ) {
+    return this.service.applicationsForProfessional(actor, id);
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.shiftService.getShiftById(id);
+  findOne(@Param('id', IsObjectIdPipe) id: string) {
+    return this.service.getShiftById(id);
   }
 
+  @Auth('institution', 'admin')
   @Put(':id')
-  async update(@Param('id') id: string, @Body() updateDto: UpdateShiftDto) {
-    return this.shiftService.updateShift(id, updateDto);
-  }
-
-  @Post(':id/apply')
-  async apply(
-    @Param('id') id: string,
-    @Body('professionalId') professionalId: string,
+  update(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateShiftDto,
   ) {
-    return this.shiftService.applyForShift(id, professionalId);
+    return this.service.updateShift(actor, id, dto);
   }
 
+  @Auth('user')
+  @Post(':id/apply')
+  apply(@CurrentActor() actor: Actor, @Param('id', IsObjectIdPipe) id: string) {
+    return this.service.applyForShift(actor, id);
+  }
+
+  @Auth('institution', 'admin')
   @Get(':id/applicants')
-  async getApplicants(@Param('id') id: string) {
-    return this.shiftService.getApplicantsForShift(id);
+  applicants(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+  ) {
+    return this.service.getApplicantsForShift(actor, id);
   }
 
+  @Auth('institution', 'admin')
   @Post('application/:id/hire')
-  async hireApplicant(@Param('id') id: string) {
-    return this.shiftService.hireApplicant(id);
+  hire(@CurrentActor() actor: Actor, @Param('id', IsObjectIdPipe) id: string) {
+    return this.service.hireApplicant(actor, id);
   }
 
-  @Get('upcoming/:professionalId')
-  async getUpcomingShifts(@Param('professionalId') professionalId: string) {
-    return this.shiftService.getUpcomingShiftsForProfessional(professionalId);
+  @Auth('user')
+  @Post('application/:id/withdraw')
+  withdraw(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+  ) {
+    return this.service.withdrawApplication(actor, id);
+  }
+
+  @Auth('institution', 'admin')
+  @Put('application/:id/status')
+  decide(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateApplicationDto,
+  ) {
+    return this.service.updateApplication(actor, id, dto.status);
   }
 }

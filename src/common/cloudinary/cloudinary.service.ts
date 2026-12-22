@@ -82,4 +82,24 @@ export class CloudinaryService {
       return null;
     }
   }
+
+  /** Removes a stored asset by its delivery URL. Used when an account is erased. */
+  async destroyByUrl(url?: string): Promise<void> {
+    const match = url?.match(
+      /res\.cloudinary\.com\/[^/]+\/(image|raw|video)\/upload\/(?:v\d+\/)?(.+)$/,
+    );
+    if (!this.isConfigured || !match) return;
+    const [, resourceType, path] = match;
+    const publicId = decodeURIComponent(
+      resourceType === 'raw' ? path : path.replace(/\.[^./]+$/, ''),
+    );
+    try {
+      await cloudinary.uploader.destroy(publicId, {
+        resource_type: resourceType,
+        invalidate: true,
+      });
+    } catch (error) {
+      this.logger.error('Failed to delete Cloudinary asset', error);
+    }
+  }
 }

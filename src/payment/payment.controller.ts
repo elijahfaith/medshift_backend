@@ -1,32 +1,55 @@
-import { Controller, Post, Get, Put, Param, Body, Query } from '@nestjs/common';
-import { PaymentService } from './payment.service';
-import { CreatePaymentDto, UpdatePaymentStatusDto } from './dto/payment.dto';
+import { Body, Controller, Get, Param, Put, Query } from '@nestjs/common';
+import { IsObjectIdPipe } from '@nestjs/mongoose';
+import { Auth, CurrentActor } from '../auth/guards/auth.decorator';
+import type { Actor } from '../auth/guards/auth.decorator';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { UpdatePaymentStatusDto, UpdateSettingsDto } from './dto/payment.dto';
+import { PaymentService } from './payment.service';
 
 @Controller('payment')
 export class PaymentController {
-  constructor(private readonly paymentService: PaymentService) {}
+  constructor(private readonly service: PaymentService) {}
 
-  @Post()
-  async createPayment(@Body() createDto: CreatePaymentDto) {
-    return this.paymentService.createPayment(createDto);
-  }
-
+  @Auth('admin')
   @Get()
-  async getAll(@Query() paginationQuery: PaginationQueryDto) {
-    return this.paymentService.getAllPayments(paginationQuery);
+  getAll(@Query() query: PaginationQueryDto) {
+    return this.service.getAll(query);
   }
 
-  @Get(':id')
-  async getById(@Param('id') id: string) {
-    return this.paymentService.getPaymentById(id);
+  @Auth('admin')
+  @Get('settings')
+  settings() {
+    return this.service.getSettings();
   }
 
-  @Put(':id/status')
-  async updateStatus(
-    @Param('id') id: string,
-    @Body() updateDto: UpdatePaymentStatusDto,
+  @Auth('admin')
+  @Put('settings')
+  updateSettings(@Body() dto: UpdateSettingsDto) {
+    return this.service.updateSettings(dto);
+  }
+
+  @Auth('institution', 'admin')
+  @Get('institution/:id')
+  forInstitution(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Query() query: PaginationQueryDto,
   ) {
-    return this.paymentService.updatePaymentStatus(id, updateDto);
+    return this.service.getForInstitution(actor, id, query);
+  }
+
+  @Auth('admin')
+  @Get(':id')
+  getById(@Param('id', IsObjectIdPipe) id: string) {
+    return this.service.getById(id);
+  }
+
+  @Auth('admin')
+  @Put(':id/status')
+  updateStatus(
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdatePaymentStatusDto,
+  ) {
+    return this.service.updateStatus(id, dto);
   }
 }

@@ -1,13 +1,54 @@
 import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
+import { MongooseModule } from '@nestjs/mongoose';
+import { jwtSecret } from '../../common/config/env';
+import {
+  Admin,
+  AdminSchema,
+} from '../../auth/admin/schemas/admin.schema';
+import {
+  Institution,
+  InstitutionSchema,
+} from '../../auth/institution/schemas/institution.schema';
+import {
+  User,
+  UserSchema,
+} from '../../auth/user/schemas/user.schema';
+import {
+  Shift,
+  ShiftSchema,
+} from '../../shift/schemas/shift.schema';
+import {
+  ShiftApplicant,
+  ShiftApplicantSchema,
+} from '../../shift/schemas/shift-applicant.schema';
+import {
+  Timesheet,
+  TimesheetSchema,
+} from '../../timesheet/schemas/timesheet.schema';
+import {
+  EscrowPayment,
+  EscrowPaymentSchema,
+} from '../../payment/schemas/payment.schema';
+import {
+  ListingPayment,
+  ListingPaymentSchema,
+} from '../../payment/schemas/listing-payment.schema';
+import {
+  Review,
+  ReviewSchema,
+} from '../../review/schemas/review.schema';
+import {
+  Report,
+  ReportSchema,
+} from '../../report/schemas/report.schema';
+import {
+  VerificationRequest,
+  VerificationRequestSchema,
+} from '../../verification/schemas/verification-request.schema';
 import { AdminAuthController } from './admin.controller';
 import { AdminAuthService } from './admin.service';
-import { Admin, AdminSchema } from './schemas/admin.schema';
-import { Institution, InstitutionSchema } from '../institution/schemas/institution.schema';
-import { User, UserSchema } from '../user/schemas/user.schema';
-import { Shift, ShiftSchema } from '../../shift/schemas/shift.schema';
-import { Report, ReportSchema } from '../../report/schemas/report.schema';
+import { ShiftModule } from '../../shift/shift.module';
 
 @Module({
   imports: [
@@ -16,12 +57,19 @@ import { Report, ReportSchema } from '../../report/schemas/report.schema';
       { name: Institution.name, schema: InstitutionSchema },
       { name: User.name, schema: UserSchema },
       { name: Shift.name, schema: ShiftSchema },
+      { name: ShiftApplicant.name, schema: ShiftApplicantSchema },
+      { name: Timesheet.name, schema: TimesheetSchema },
+      { name: EscrowPayment.name, schema: EscrowPaymentSchema },
+      { name: ListingPayment.name, schema: ListingPaymentSchema },
+      { name: Review.name, schema: ReviewSchema },
       { name: Report.name, schema: ReportSchema },
+      { name: VerificationRequest.name, schema: VerificationRequestSchema },
     ]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback_secret',
+      secret: jwtSecret(),
       signOptions: { expiresIn: '7d' },
     }),
+    ShiftModule,
   ],
   controllers: [AdminAuthController],
   providers: [AdminAuthService],

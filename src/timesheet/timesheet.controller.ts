@@ -1,47 +1,61 @@
-import { Controller, Post, Get, Put, Param, Body, Query } from '@nestjs/common';
-import { TimesheetService } from './timesheet.service';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { IsObjectIdPipe } from '@nestjs/mongoose';
+import { Auth, CurrentActor } from '../auth/guards/auth.decorator';
+import type { Actor } from '../auth/guards/auth.decorator';
+import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import {
-  CreateTimesheetDto,
   ClockOutDto,
+  CreateTimesheetDto,
   UpdateTimesheetStatusDto,
 } from './dto/timesheet.dto';
-import { PaginationQueryDto } from '../common/dto/pagination.dto';
+import { TimesheetService } from './timesheet.service';
 
 @Controller('timesheet')
 export class TimesheetController {
-  constructor(private readonly timesheetService: TimesheetService) {}
+  constructor(private readonly service: TimesheetService) {}
 
+  @Auth('user')
   @Post('clock-in')
-  async clockIn(@Body() createDto: CreateTimesheetDto) {
-    return this.timesheetService.clockIn(createDto);
+  clockIn(@CurrentActor() actor: Actor, @Body() dto: CreateTimesheetDto) {
+    return this.service.clockIn(actor, dto);
   }
 
+  @Auth('user')
   @Post(':id/clock-out')
-  async clockOut(@Param('id') id: string, @Body() clockOutDto: ClockOutDto) {
-    return this.timesheetService.clockOut(id, clockOutDto);
+  clockOut(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: ClockOutDto,
+  ) {
+    return this.service.clockOut(actor, id, dto);
   }
 
+  @Auth('user', 'admin')
   @Get('professional/:id')
-  async getByProfessional(
-    @Param('id') professionalId: string,
-    @Query() paginationQuery: PaginationQueryDto,
+  byProfessional(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Query() query: PaginationQueryDto,
   ) {
-    return this.timesheetService.getTimesheetsByProfessional(
-      professionalId,
-      paginationQuery,
-    );
+    return this.service.getByProfessional(actor, id, query);
   }
 
+  @Auth('institution', 'admin')
   @Get('institution/:id')
-  async getByInstitution(@Param('id') institutionId: string) {
-    return this.timesheetService.getTimesheetsByInstitution(institutionId);
+  byInstitution(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+  ) {
+    return this.service.getByInstitution(actor, id);
   }
 
+  @Auth('institution', 'admin')
   @Put(':id/status')
-  async updateStatus(
-    @Param('id') id: string,
-    @Body() updateDto: UpdateTimesheetStatusDto,
+  updateStatus(
+    @CurrentActor() actor: Actor,
+    @Param('id', IsObjectIdPipe) id: string,
+    @Body() dto: UpdateTimesheetStatusDto,
   ) {
-    return this.timesheetService.updateTimesheetStatus(id, updateDto);
+    return this.service.updateStatus(actor, id, dto);
   }
 }

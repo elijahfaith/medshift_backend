@@ -16,18 +16,22 @@ import { WalletModule } from './wallet/wallet.module';
 import { JwtStrategy } from './auth/guards/jwt.strategy';
 import { ReviewModule } from './review/review.module';
 import { ReportModule } from './report/report.module';
+import { CommonModule } from './common/common.module';
+import { mongoUri } from './common/config/env';
+import { LegalController } from './legal/legal.controller';
+import { NotificationModule } from './notification/notification.module';
 import { CloudinaryModule } from './common/cloudinary/cloudinary.module';
 
 @Module({
   imports: [
     CloudinaryModule,
-    MongooseModule.forRoot(
-      process.env.MONGO_URI || 'mongodb://localhost:27017/medshift',
-    ),
+    CommonModule,
+    NotificationModule,
+    MongooseModule.forRoot(mongoUri()),
     ThrottlerModule.forRoot([
       {
         ttl: 60000,
-        limit: 100, // 100 requests per minute
+        limit: 200, // 200 requests per minute
       },
     ]),
     AdminAuthModule,
@@ -42,7 +46,7 @@ import { CloudinaryModule } from './common/cloudinary/cloudinary.module';
     ReviewModule,
     ReportModule,
   ],
-  controllers: [AppController],
+  controllers: [AppController, LegalController],
   providers: [
     AppService,
     JwtStrategy,

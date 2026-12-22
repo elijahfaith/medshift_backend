@@ -1,9 +1,13 @@
 import { Module } from '@nestjs/common';
-import { MongooseModule } from '@nestjs/mongoose';
 import { JwtModule } from '@nestjs/jwt';
+import { MongooseModule } from '@nestjs/mongoose';
+import { jwtSecret } from '../../common/config/env';
+import {
+  Institution,
+  InstitutionSchema,
+} from '../../auth/institution/schemas/institution.schema';
 import { InstitutionAuthController } from './institution.controller';
 import { InstitutionAuthService } from './institution.service';
-import { Institution, InstitutionSchema } from './schemas/institution.schema';
 
 @Module({
   imports: [
@@ -11,7 +15,7 @@ import { Institution, InstitutionSchema } from './schemas/institution.schema';
       { name: Institution.name, schema: InstitutionSchema },
     ]),
     JwtModule.register({
-      secret: process.env.JWT_SECRET || 'fallback_secret',
+      secret: jwtSecret(),
       signOptions: { expiresIn: '7d' },
     }),
   ],

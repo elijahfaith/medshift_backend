@@ -13,9 +13,7 @@ export class Wallet {
 
   @Prop({ default: 0 })
   pendingBalance: number;
-
-  @Prop({ type: [Number], default: [0, 0, 0, 0, 0, 0, 0] })
-  weeklyEarnings: number[];
 }
 
 export const WalletSchema = SchemaFactory.createForClass(Wallet);
+WalletSchema.index({ userId: 1 }, { unique: true });

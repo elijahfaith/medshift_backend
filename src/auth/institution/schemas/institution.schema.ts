@@ -30,7 +30,34 @@ export class Institution {
   logoUrl?: string;
 
   @Prop()
+  licenseDocumentUrl?: string;
+
+  @Prop()
   adminName?: string;
+
+  @Prop({ default: '' })
+  about: string;
+
+  @Prop({ default: '' })
+  website: string;
+
+  @Prop({ default: '' })
+  hrName: string;
+
+  @Prop({ default: '' })
+  hrRole: string;
+
+  @Prop({ default: '' })
+  hrPhone: string;
+
+  @Prop({ default: '' })
+  hrEmail: string;
+
+  @Prop({ default: '' })
+  hrWhatsApp: string;
+
+  @Prop({ default: '' })
+  reviewNotes: string;
 
   @Prop({ default: 0 })
   lat: number;
@@ -47,7 +74,8 @@ export class Institution {
   @Prop({ default: 0 })
   totalReviews: number;
 
-  @Prop({ default: 'Active' })
+  /** PendingVerification -> Pending (needs onboarding) -> UnderReview -> Active | Rejected | Suspended */
+  @Prop({ default: 'PendingVerification' })
   status: string;
 
   @Prop()
@@ -55,6 +83,20 @@ export class Institution {
 
   @Prop()
   otpExpiry?: Date;
+
+  @Prop({ default: 0 })
+  otpAttempts?: number;
 }
 
 export const InstitutionSchema = SchemaFactory.createForClass(Institution);
+
+/** Never let credentials leave the API, whichever query loaded the document. */
+InstitutionSchema.set('toJSON', {
+  transform: (_doc: unknown, ret: any) => {
+    delete ret.passwordHash;
+    delete ret.otp;
+    delete ret.otpExpiry;
+    delete ret.otpAttempts;
+    return ret;
+  },
+});

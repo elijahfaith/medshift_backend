@@ -28,6 +28,20 @@ export class Admin {
 
   @Prop()
   otpExpiry?: Date;
+
+  @Prop({ default: 0 })
+  otpAttempts?: number;
 }
 
 export const AdminSchema = SchemaFactory.createForClass(Admin);
+
+/** Never let credentials leave the API, whichever query loaded the document. */
+AdminSchema.set('toJSON', {
+  transform: (_doc: unknown, ret: any) => {
+    delete ret.passwordHash;
+    delete ret.otp;
+    delete ret.otpExpiry;
+    delete ret.otpAttempts;
+    return ret;
+  },
+});
