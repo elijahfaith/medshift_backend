@@ -175,6 +175,7 @@ export class AdminAuthService {
     const admin = await this.admins.findOne({ email: dto.email });
     await this.otp.consume(admin, dto.otp);
     admin!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    admin!.passwordChangedAt = new Date();
     await admin!.save();
     return { message: 'Password reset successfully' };
   }
@@ -188,8 +189,13 @@ export class AdminAuthService {
       throw new BadRequestException('Your current password is incorrect.');
     }
     admin.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    admin.passwordChangedAt = new Date();
     await admin.save();
-    return { message: 'Password changed successfully' };
+    // Every other device is signed out. This one carries on with the new token.
+    return {
+      message: 'Password changed successfully',
+      Token: this.session(admin).Token,
+    };
   }
 
   // ---- Platform ----

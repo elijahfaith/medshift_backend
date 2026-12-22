@@ -9,21 +9,25 @@ import { inProduction } from '../config/env';
 
 const ATTEMPTS = 3;
 
+/** Hosting dashboards keep pasted quotes and spaces as part of the value. */
+const setting = (name: string) =>
+  (process.env[name] ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
+
 /** Sends transactional email through Resend. Needs RESEND_API_KEY and MAIL_FROM. */
 @Injectable()
 export class MailService implements OnModuleInit {
   private readonly logger = new Logger(MailService.name);
 
   get isConfigured(): boolean {
-    return Boolean(process.env.RESEND_API_KEY && process.env.MAIL_FROM);
+    return Boolean(setting('RESEND_API_KEY') && setting('MAIL_FROM'));
   }
 
   onModuleInit() {
     if (this.isConfigured) {
-      this.logger.log(`Email is on, sending as ${process.env.MAIL_FROM}`);
+      this.logger.log(`Email is on, sending as ${setting('MAIL_FROM')}`);
     } else if (inProduction()) {
       this.logger.error(
-        'Email is OFF: set RESEND_API_KEY and MAIL_FROM. Sign-up and password reset will fail until then.',
+        `Email is OFF, so sign-up and password reset will fail. Missing: ${['RESEND_API_KEY', 'MAIL_FROM'].filter((name) => !setting(name)).join(', ')}`,
       );
     }
   }
@@ -54,13 +58,13 @@ export class MailService implements OnModuleInit {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          Authorization: `Bearer ${setting('RESEND_API_KEY')}`,
           'Content-Type': 'application/json',
           // Resend answers 403 to requests without a User-Agent.
           'User-Agent': 'medshift-backend/1.0',
           'Idempotency-Key': idempotencyKey,
         },
-        body: JSON.stringify({ from: process.env.MAIL_FROM, to, subject, html }),
+        body: JSON.stringify({ from: setting('MAIL_FROM'), to, subject, html }),
         signal: AbortSignal.timeout(10_000),
       });
       if (response.ok) return 'sent';

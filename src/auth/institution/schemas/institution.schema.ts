@@ -11,6 +11,10 @@ export class Institution {
   @Prop({ required: true })
   passwordHash: string;
 
+  /** Sign-ins from before this moment are no longer accepted. */
+  @Prop()
+  passwordChangedAt?: Date;
+
   @Prop({ required: true })
   name: string;
 

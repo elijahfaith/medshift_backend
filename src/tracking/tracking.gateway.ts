@@ -1,4 +1,4 @@
-import { InjectModel } from '@nestjs/mongoose';
+import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
@@ -7,8 +7,9 @@ import {
   SubscribeMessage,
   WebSocketGateway,
 } from '@nestjs/websockets';
-import { isValidObjectId, Model } from 'mongoose';
+import { Connection, isValidObjectId, Model } from 'mongoose';
 import type { Socket } from 'socket.io';
+import { actorFromToken } from '../auth/guards/session';
 import { Shift, ShiftDocument } from '../shift/schemas/shift.schema';
 
 /**
@@ -19,13 +20,14 @@ import { Shift, ShiftDocument } from '../shift/schemas/shift.schema';
 export class TrackingGateway implements OnGatewayConnection {
   constructor(
     @InjectModel(Shift.name) private readonly shifts: Model<ShiftDocument>,
+    @InjectConnection() private readonly connection: Connection,
     private readonly jwt: JwtService,
   ) {}
 
   handleConnection(client: Socket) {
     try {
-      const { sub, role } = this.jwt.verify(client.handshake.auth?.token);
-      client.data = { userId: sub, role };
+      const token = this.jwt.verify(client.handshake.auth?.token);
+      client.data = { token, role: token.role };
     } catch {
       client.disconnect(true);
     }
@@ -39,7 +41,11 @@ export class TrackingGateway implements OnGatewayConnection {
     const shift = isValidObjectId(data?.shiftId)
       ? await this.shifts.findById(data.shiftId)
       : null;
-    const { userId, role } = client.data;
+    const actor = await actorFromToken(this.connection, client.data.token).catch(
+      () => null,
+    );
+    if (!actor) return { joined: false };
+    const { userId, role } = actor;
     const allowed =
       shift?.status === 'Filled' &&
       ((role === 'institution' && String(shift.organizationId) === userId) ||

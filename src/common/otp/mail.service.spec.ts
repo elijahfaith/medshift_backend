@@ -35,6 +35,16 @@ describe('MailService', () => {
     });
   });
 
+  it('ignores quotes and spaces pasted around the settings', async () => {
+    process.env.RESEND_API_KEY = ' re_test ';
+    process.env.MAIL_FROM = '"MedShift <no-reply@example.com>"';
+    fetchMock.mockResolvedValue(reply(200));
+    await mail.send('a@example.com', 'Hi', 'x');
+    const init = fetchMock.mock.calls[0][1];
+    expect(init.headers.Authorization).toBe('Bearer re_test');
+    expect(JSON.parse(init.body).from).toBe('MedShift <no-reply@example.com>');
+  });
+
   it('retries a rate limit with the same idempotency key', async () => {
     fetchMock.mockResolvedValueOnce(reply(429)).mockResolvedValueOnce(reply(200));
     await mail.send('a@example.com', 'Hi', 'x');

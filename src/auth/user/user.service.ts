@@ -105,6 +105,7 @@ export class UserAuthService {
     const user = await this.users.findOne({ email: dto.email });
     await this.otp.consume(user, dto.otp);
     user!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    user!.passwordChangedAt = new Date();
     // Receiving the code proves ownership of the address.
     if (user!.status === 'PendingVerification') user!.status = 'Active';
     await user!.save();
@@ -225,8 +226,13 @@ export class UserAuthService {
       throw new BadRequestException('Your current password is incorrect.');
     }
     user.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    user.passwordChangedAt = new Date();
     await user.save();
-    return { message: 'Password changed successfully' };
+    // Every other device is signed out. This one carries on with the new token.
+    return {
+      message: 'Password changed successfully',
+      Token: this.session(user).Token,
+    };
   }
 
   /** Everything held about the account, for data-access requests. */

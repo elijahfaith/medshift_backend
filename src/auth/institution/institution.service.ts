@@ -122,6 +122,7 @@ export class InstitutionAuthService {
     const inst = await this.institutions.findOne({ email: dto.email });
     await this.otp.consume(inst, dto.otp);
     inst!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    inst!.passwordChangedAt = new Date();
     if (inst!.status === 'PendingVerification') inst!.status = 'Pending';
     await inst!.save();
     return { message: 'Password reset successfully' };
@@ -294,7 +295,12 @@ export class InstitutionAuthService {
       throw new BadRequestException('Your current password is incorrect.');
     }
     inst.passwordHash = await bcrypt.hash(dto.newPassword, 10);
+    inst.passwordChangedAt = new Date();
     await inst.save();
-    return { message: 'Password changed successfully' };
+    // Every other device is signed out. This one carries on with the new token.
+    return {
+      message: 'Password changed successfully',
+      Token: this.session(inst).Token,
+    };
   }
 }
