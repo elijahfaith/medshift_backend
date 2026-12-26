@@ -70,6 +70,12 @@ export class UserAuthController {
   }
 
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Post('verify-reset-code')
+  verifyResetCode(@Body() dto: VerifyOtpDto) {
+    return this.service.verifyResetCode(dto);
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('reset-password')
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.service.resetPassword(dto);

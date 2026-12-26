@@ -90,6 +90,13 @@ export class User {
 
   @Prop({ default: 0 })
   otpAttempts?: number;
+
+  /** Hash of the token that allows one password change after a correct reset code. */
+  @Prop()
+  resetToken?: string;
+
+  @Prop()
+  resetTokenExpiry?: Date;
 }
 
 export const UserSchema = SchemaFactory.createForClass(User);
@@ -101,6 +108,8 @@ UserSchema.set('toJSON', {
     delete ret.otp;
     delete ret.otpExpiry;
     delete ret.otpAttempts;
+    delete ret.resetToken;
+    delete ret.resetTokenExpiry;
     return ret;
   },
 });

@@ -82,7 +82,13 @@ export class VerifyOtpDto extends EmailDto {
   otp: string;
 }
 
-export class ResetPasswordDto extends VerifyOtpDto {
+/** The token comes from verify-reset-code. */
+export class ResetPasswordDto extends EmailDto {
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(200)
+  resetToken: string;
+
   @IsStrongPassword()
   newPassword: string;
 }

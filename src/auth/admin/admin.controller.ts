@@ -4,15 +4,14 @@ import { Throttle } from '@nestjs/throttler';
 import { ChangePasswordDto } from '../../common/dto/password.dto';
 import { Auth, CurrentActor } from '../guards/auth.decorator';
 import type { Actor } from '../guards/auth.decorator';
-import {
-  EmailDto,
-  LoginDto,
-  ResetPasswordDto,
-  VerifyOtpDto,
-} from '../user/dto/user.dto';
+import { LoginDto, VerifyOtpDto } from '../user/dto/user.dto';
 import { AdminAuthService } from './admin.service';
 import {
+  AdminChangePasswordDto,
+  AdminForgotPasswordDto,
   AdminRegisterDto,
+  AdminResetPasswordDto,
+  AdminVerifyResetDto,
   CreateAdminDto,
   UpdateInstitutionStatusDto,
   UpdateUserStatusDto,
@@ -23,11 +22,11 @@ import {
 export class AdminAuthController {
   constructor(private readonly service: AdminAuthService) {}
 
-  /** First admin only, guarded by ADMIN_SETUP_KEY. Later admins are added by an admin. */
+  // Sign-up and password reset are open to anyone who knows PORTAL_SECRET.
   @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('register')
   register(@Body() dto: AdminRegisterDto) {
-    return this.service.registerFirstAdmin(dto);
+    return this.service.register(dto);
   }
 
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
@@ -44,19 +43,40 @@ export class AdminAuthController {
 
   @Throttle({ default: { ttl: 60_000, limit: 5 } })
   @Post('forgot-password')
-  forgotPassword(@Body() dto: EmailDto) {
-    return this.service.forgotPassword(dto.email);
+  forgotPassword(@Body() dto: AdminForgotPasswordDto) {
+    return this.service.forgotPassword(dto);
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Post('verify-reset-code')
+  verifyResetCode(@Body() dto: AdminVerifyResetDto) {
+    return this.service.verifyResetCode(dto);
   }
 
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Post('reset-password')
-  resetPassword(@Body() dto: ResetPasswordDto) {
+  resetPassword(@Body() dto: AdminResetPasswordDto) {
     return this.service.resetPassword(dto);
   }
 
+  /** Checks both passwords and emails the code that the change itself needs. */
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Auth('admin')
+  @Post('change-password/code')
+  changePasswordCode(
+    @CurrentActor() actor: Actor,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    return this.service.sendChangePasswordCode(actor.userId, dto);
+  }
+
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @Auth('admin')
   @Put('change-password')
-  changePassword(@CurrentActor() actor: Actor, @Body() dto: ChangePasswordDto) {
+  changePassword(
+    @CurrentActor() actor: Actor,
+    @Body() dto: AdminChangePasswordDto,
+  ) {
     return this.service.changePassword(actor.userId, dto);
   }
 

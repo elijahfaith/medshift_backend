@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -10,6 +11,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { Model, Types } from 'mongoose';
+import { setting } from '../../common/config/env';
 import { ChangePasswordDto } from '../../common/dto/password.dto';
 import { OtpService } from '../../common/otp/otp.service';
 import { NotificationService } from '../../notification/notification.service';
@@ -38,10 +40,14 @@ import {
   VerificationRequestDocument,
 } from '../../verification/schemas/verification-request.schema';
 import { Institution, InstitutionDocument } from '../institution/schemas/institution.schema';
-import { LoginDto, ResetPasswordDto, VerifyOtpDto } from '../user/dto/user.dto';
+import { LoginDto, VerifyOtpDto } from '../user/dto/user.dto';
 import { User, UserDocument } from '../user/schemas/user.schema';
 import {
+  AdminChangePasswordDto,
+  AdminForgotPasswordDto,
   AdminRegisterDto,
+  AdminResetPasswordDto,
+  AdminVerifyResetDto,
   CreateAdminDto,
   UpdateInstitutionStatusDto,
 } from './dto/admin.dto';
@@ -51,6 +57,8 @@ const CHART_WEEKS = 8;
 
 @Injectable()
 export class AdminAuthService {
+  private readonly logger = new Logger(AdminAuthService.name);
+
   constructor(
     @InjectModel(Admin.name) private readonly admins: Model<AdminDocument>,
     @InjectModel(Institution.name)
@@ -94,22 +102,30 @@ export class AdminAuthService {
     };
   }
 
-  async registerFirstAdmin(dto: AdminRegisterDto) {
-    const setupKey = process.env.ADMIN_SETUP_KEY;
+  private assertPortalSecret(given: string) {
+    const secret = setting('PORTAL_SECRET');
     const digest = (value: string) =>
       crypto.createHash('sha256').update(value).digest();
-    if (
-      !setupKey ||
-      !crypto.timingSafeEqual(digest(setupKey), digest(dto.setupKey))
-    ) {
-      throw new ForbiddenException('Admin registration is closed.');
+    if (!secret) {
+      this.logger.error('PORTAL_SECRET is not set, so admin sign-up and password reset are closed.');
     }
-    if (await this.admins.exists({})) {
-      throw new ForbiddenException(
-        'An admin already exists. Ask them to add you from the admin portal.',
-      );
+    if (!secret || !crypto.timingSafeEqual(digest(secret), digest(given.trim()))) {
+      throw new ForbiddenException('The portal secret is not correct.');
     }
-    return this.createAdmin(dto);
+  }
+
+  async register(dto: AdminRegisterDto) {
+    this.assertPortalSecret(dto.portalSecret);
+    const admin = await this.createAdmin(dto);
+    // So the other admins notice if someone they do not know gets in.
+    await this.notifications.notify(
+      'admin',
+      null,
+      'New admin',
+      `${admin.FirstName} ${admin.LastName} (${admin.Email}) created an admin account.`,
+      'admins',
+    );
+    return admin;
   }
 
   async createAdmin(dto: CreateAdminDto) {
@@ -145,7 +161,7 @@ export class AdminAuthService {
       throw new UnauthorizedException('Account is suspended or deactivated.');
     }
     if (!this.otp.canDeliver) return this.session(admin);
-    const code = await this.otp.issue(admin, 'sign in to the admin portal');
+    const code = await this.otp.issue(admin, 'sign-in');
     return {
       ...this.summary(admin),
       MfaRequired: true,
@@ -155,15 +171,16 @@ export class AdminAuthService {
 
   async verifyOtp(dto: VerifyOtpDto) {
     const admin = await this.admins.findOne({ email: dto.email });
-    await this.otp.consume(admin, dto.otp);
+    await this.otp.consume(admin, dto.otp, 'sign-in');
     await admin!.save();
     return this.session(admin!);
   }
 
-  async forgotPassword(email: string) {
+  async forgotPassword({ email, portalSecret }: AdminForgotPasswordDto) {
+    this.assertPortalSecret(portalSecret);
     const admin = await this.admins.findOne({ email });
     const code = admin
-      ? await this.otp.issue(admin, 'reset your admin password')
+      ? await this.otp.issue(admin, 'reset')
       : undefined;
     return {
       message: 'If the account exists, a code has been sent to its email.',
@@ -171,23 +188,45 @@ export class AdminAuthService {
     };
   }
 
-  async resetPassword(dto: ResetPasswordDto) {
+  async verifyResetCode(dto: AdminVerifyResetDto) {
+    this.assertPortalSecret(dto.portalSecret);
     const admin = await this.admins.findOne({ email: dto.email });
-    await this.otp.consume(admin, dto.otp);
+    return this.otp.grantReset(admin, dto.otp);
+  }
+
+  async resetPassword(dto: AdminResetPasswordDto) {
+    this.assertPortalSecret(dto.portalSecret);
+    const admin = await this.admins.findOne({ email: dto.email });
+    this.otp.consumeReset(admin, dto.resetToken);
     admin!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
     admin!.passwordChangedAt = new Date();
     await admin!.save();
     return { message: 'Password reset successfully' };
   }
 
-  async changePassword(id: string, dto: ChangePasswordDto) {
+  private async withPassword(id: string, currentPassword: string) {
     const admin = await this.admins.findById(id);
     if (
       !admin ||
-      !(await bcrypt.compare(dto.currentPassword, admin.passwordHash))
+      !(await bcrypt.compare(currentPassword, admin.passwordHash))
     ) {
       throw new BadRequestException('Your current password is incorrect.');
     }
+    return admin;
+  }
+
+  async sendChangePasswordCode(id: string, dto: ChangePasswordDto) {
+    const admin = await this.withPassword(id, dto.currentPassword);
+    const code = await this.otp.issue(admin, 'change-password');
+    return {
+      message: 'A code has been sent to your email.',
+      ...(code && { OTP: code }),
+    };
+  }
+
+  async changePassword(id: string, dto: AdminChangePasswordDto) {
+    const admin = await this.withPassword(id, dto.currentPassword);
+    await this.otp.consume(admin, dto.otp, 'change-password');
     admin.passwordHash = await bcrypt.hash(dto.newPassword, 10);
     admin.passwordChangedAt = new Date();
     await admin.save();

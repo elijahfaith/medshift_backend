@@ -35,6 +35,13 @@ export class Admin {
 
   @Prop({ default: 0 })
   otpAttempts?: number;
+
+  /** Hash of the token that allows one password change after a correct reset code. */
+  @Prop()
+  resetToken?: string;
+
+  @Prop()
+  resetTokenExpiry?: Date;
 }
 
 export const AdminSchema = SchemaFactory.createForClass(Admin);
@@ -46,6 +53,8 @@ AdminSchema.set('toJSON', {
     delete ret.otp;
     delete ret.otpExpiry;
     delete ret.otpAttempts;
+    delete ret.resetToken;
+    delete ret.resetTokenExpiry;
     return ret;
   },
 });

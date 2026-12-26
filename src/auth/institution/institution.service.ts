@@ -81,7 +81,7 @@ export class InstitutionAuthService {
       status: 'PendingVerification',
     });
     try {
-      const code = await this.otp.issue(inst, 'verify your facility account');
+      const code = await this.otp.issue(inst, 'verify');
       return { ...this.summary(inst), ...(code && { OTP: code }) };
     } catch (e) {
       // Without its code the account is unusable, so let them sign up again.
@@ -92,7 +92,7 @@ export class InstitutionAuthService {
 
   async verifyOtp(dto: VerifyOtpDto) {
     const inst = await this.institutions.findOne({ email: dto.email });
-    await this.otp.consume(inst, dto.otp);
+    await this.otp.consume(inst, dto.otp, 'verify');
     if (inst!.status === 'PendingVerification') inst!.status = 'Pending';
     await inst!.save();
     return { message: 'Email verified successfully', ...this.session(inst!) };
@@ -105,12 +105,7 @@ export class InstitutionAuthService {
       !['Suspended', 'Deactivated'].includes(inst.status) &&
       (purpose === 'reset' || inst.status === 'PendingVerification');
     const code = eligible
-      ? await this.otp.issue(
-          inst,
-          purpose === 'reset'
-            ? 'reset your password'
-            : 'verify your facility account',
-        )
+      ? await this.otp.issue(inst, purpose)
       : undefined;
     return {
       message: 'If the account exists, a code has been sent to its email.',
@@ -118,9 +113,14 @@ export class InstitutionAuthService {
     };
   }
 
+  async verifyResetCode(dto: VerifyOtpDto) {
+    const inst = await this.institutions.findOne({ email: dto.email });
+    return this.otp.grantReset(inst, dto.otp);
+  }
+
   async resetPassword(dto: ResetPasswordDto) {
     const inst = await this.institutions.findOne({ email: dto.email });
-    await this.otp.consume(inst, dto.otp);
+    this.otp.consumeReset(inst, dto.resetToken);
     inst!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
     inst!.passwordChangedAt = new Date();
     if (inst!.status === 'PendingVerification') inst!.status = 'Pending';
@@ -137,7 +137,7 @@ export class InstitutionAuthService {
       throw new UnauthorizedException('Account is suspended or deactivated.');
     }
     if (inst.status === 'PendingVerification') {
-      const code = await this.otp.issue(inst, 'verify your facility account');
+      const code = await this.otp.issue(inst, 'verify');
       return { ...this.summary(inst), ...(code && { OTP: code }) };
     }
     return this.session(inst);

@@ -1,3 +1,4 @@
+import { applyDecorators } from '@nestjs/common';
 import {
   IsBoolean,
   IsEmail,
@@ -7,7 +8,19 @@ import {
   IsString,
   MaxLength,
 } from 'class-validator';
-import { IsStrongPassword } from '../../../common/dto/password.dto';
+import {
+  ChangePasswordDto,
+  IsStrongPassword,
+} from '../../../common/dto/password.dto';
+import { EmailDto, ResetPasswordDto, VerifyOtpDto } from '../../user/dto/user.dto';
+
+/** Must match PORTAL_SECRET on the server. */
+const IsPortalSecret = () =>
+  applyDecorators(
+    IsNotEmpty({ message: 'Enter the portal secret.' }),
+    IsString(),
+    MaxLength(200),
+  );
 
 export class CreateAdminDto {
   @IsNotEmpty()
@@ -30,10 +43,30 @@ export class CreateAdminDto {
 }
 
 export class AdminRegisterDto extends CreateAdminDto {
-  /** Must match ADMIN_SETUP_KEY on the server. Only used to create the first admin. */
-  @IsNotEmpty()
+  @IsPortalSecret()
+  portalSecret: string;
+}
+
+export class AdminForgotPasswordDto extends EmailDto {
+  @IsPortalSecret()
+  portalSecret: string;
+}
+
+export class AdminVerifyResetDto extends VerifyOtpDto {
+  @IsPortalSecret()
+  portalSecret: string;
+}
+
+export class AdminResetPasswordDto extends ResetPasswordDto {
+  @IsPortalSecret()
+  portalSecret: string;
+}
+
+/** The code emailed by change-password/code confirms the change. */
+export class AdminChangePasswordDto extends ChangePasswordDto {
+  @IsNotEmpty({ message: 'Enter the code we emailed you.' })
   @IsString()
-  setupKey: string;
+  otp: string;
 }
 
 export class UpdateInstitutionStatusDto {

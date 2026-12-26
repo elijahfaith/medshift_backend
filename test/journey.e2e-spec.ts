@@ -59,7 +59,7 @@ story('From sign-up to payout', () => {
       MONGO_URI: uri,
       JWT_SECRET: 'test',
       EXPOSE_DEV_OTP: 'true',
-      ADMIN_SETUP_KEY: 'setup',
+      PORTAL_SECRET: 'setup',
       PAYSTACK_SECRET_KEY: 'sk_test_local',
       PAYSTACK_BASE_URL: `http://127.0.0.1:${(paystack.address() as AddressInfo).port}`,
     });
@@ -82,11 +82,11 @@ story('From sign-up to payout', () => {
     paystack?.close();
   });
 
-  it('creates the first admin only with the setup key, then never again', async () => {
+  it('creates admins only with the portal secret', async () => {
     const admin = { firstName: 'Ada', lastName: 'Admin', email: 'admin@example.com', password: PASSWORD };
-    await call('post', '/auth/admin/register', undefined, { ...admin, setupKey: 'wrong' }).expect(403);
-    await call('post', '/auth/admin/register', undefined, { ...admin, setupKey: 'setup' }).expect(201);
-    await call('post', '/auth/admin/register', undefined, { ...admin, email: 'b@example.com', setupKey: 'setup' }).expect(403);
+    await call('post', '/auth/admin/register', undefined, { ...admin, portalSecret: 'wrong' }).expect(403);
+    await call('post', '/auth/admin/register', undefined, { ...admin, portalSecret: 'setup' }).expect(201);
+    await call('post', '/auth/admin/register', undefined, { ...admin, portalSecret: 'setup' }).expect(400);
     const login = await call('post', '/auth/admin/login', undefined, { email: admin.email, password: PASSWORD }).expect(201);
     expect(login.body.Token).toBeUndefined();
     const verified = await call('post', '/auth/admin/verify-otp', undefined, { email: admin.email, otp: login.body.OTP }).expect(201);

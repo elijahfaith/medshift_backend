@@ -67,7 +67,7 @@ export class UserAuthService {
       specialty: dto.specialty || '',
     });
     try {
-      const code = await this.otp.issue(user, 'verify your email address');
+      const code = await this.otp.issue(user, 'verify');
       if (dto.fcmToken) {
         // The app sends its token again after sign-in, so this must never block sign-up.
         await this.push.register(user._id, dto.fcmToken).catch(() => undefined);
@@ -82,7 +82,7 @@ export class UserAuthService {
 
   async verifyOtp(dto: VerifyOtpDto) {
     const user = await this.users.findOne({ email: dto.email });
-    await this.otp.consume(user, dto.otp);
+    await this.otp.consume(user, dto.otp, 'verify');
     const isNew = user!.status === 'PendingVerification';
     if (isNew) user!.status = 'Active';
     await user!.save();
@@ -106,12 +106,7 @@ export class UserAuthService {
       !['Suspended', 'Deactivated'].includes(user.status) &&
       (purpose === 'reset' || user.status === 'PendingVerification');
     const code = eligible
-      ? await this.otp.issue(
-          user,
-          purpose === 'reset'
-            ? 'reset your password'
-            : 'verify your email address',
-        )
+      ? await this.otp.issue(user, purpose)
       : undefined;
     return {
       message: 'If the account exists, a code has been sent to its email.',
@@ -119,9 +114,14 @@ export class UserAuthService {
     };
   }
 
+  async verifyResetCode(dto: VerifyOtpDto) {
+    const user = await this.users.findOne({ email: dto.email });
+    return this.otp.grantReset(user, dto.otp);
+  }
+
   async resetPassword(dto: ResetPasswordDto) {
     const user = await this.users.findOne({ email: dto.email });
-    await this.otp.consume(user, dto.otp);
+    this.otp.consumeReset(user, dto.resetToken);
     user!.passwordHash = await bcrypt.hash(dto.newPassword, 10);
     user!.passwordChangedAt = new Date();
     // Receiving the code proves ownership of the address.
@@ -140,7 +140,7 @@ export class UserAuthService {
       throw new UnauthorizedException('Account is suspended or deactivated.');
     }
     if (user.status === 'PendingVerification') {
-      const code = await this.otp.issue(user, 'verify your email address');
+      const code = await this.otp.issue(user, 'verify');
       return { ...this.summary(user), ...(code && { OTP: code }) };
     }
     return this.session(user);
