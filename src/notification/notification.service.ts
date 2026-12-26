@@ -50,6 +50,16 @@ export class NotificationService {
     type = 'general',
   ) {
     try {
+      if (
+        recipientRole === 'institution' &&
+        (await this.institutions.exists({
+          _id: new Types.ObjectId(String(recipientId)),
+          managedByAdmin: true,
+        }))
+      ) {
+        recipientRole = 'admin';
+        recipientId = null;
+      }
       await this.notifications.create({
         recipientRole,
         recipientId: recipientId
@@ -136,7 +146,10 @@ export class NotificationService {
         ? []
         : this.users.distinct('_id', { ...active, ...this.chosen(dto) }),
       ['all', 'institutions'].includes(audience)
-        ? this.institutions.distinct('_id', active)
+        ? this.institutions.distinct('_id', {
+            ...active,
+            managedByAdmin: { $ne: true },
+          })
         : [],
     ]);
     const recipients = userIds.length + institutionIds.length;

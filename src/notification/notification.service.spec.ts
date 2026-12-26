@@ -12,7 +12,7 @@ describe('NotificationService', () => {
     notifications = { create: jest.fn(), insertMany: jest.fn() };
     broadcasts = { create: jest.fn((b) => b) };
     users = { distinct: jest.fn().mockResolvedValue([nurse]) };
-    institutions = { distinct: jest.fn().mockResolvedValue([hospital]) };
+    institutions = { distinct: jest.fn().mockResolvedValue([hospital]), exists: jest.fn().mockResolvedValue(null) };
     push = { isConfigured: true, send: jest.fn(), countDevices: jest.fn().mockResolvedValue(1) };
     service = new NotificationService(notifications, broadcasts, users, institutions, push);
   });
@@ -26,6 +26,12 @@ describe('NotificationService', () => {
     expect(notifications.create).toHaveBeenCalledTimes(3);
     expect(push.send).toHaveBeenCalledTimes(1);
     expect(push.send).toHaveBeenCalledWith([nurse], { title: 'Paid', body: 'Money', data: { type: 'wallet' } });
+  });
+
+  it('sends a managed facility\'s alerts to the admins', async () => {
+    institutions.exists.mockResolvedValue({ _id: hospital });
+    await service.notify('institution', hospital, 'New applicant', 'Ada applied', 'applications');
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientRole: 'admin', recipientId: undefined }));
   });
 
   it('reaches everyone', async () => {

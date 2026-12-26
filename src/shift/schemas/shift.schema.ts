@@ -77,6 +77,9 @@ export class Shift {
     coordinates: number[];
   };
 
+  @Prop({ default: false })
+  postedByAdmin: boolean;
+
   /** The strongest alert already pushed for this job, so nobody is alerted twice. */
   @Prop({ default: 'none', enum: ['none', 'new', 'urgent'] })
   announced: string;

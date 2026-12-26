@@ -72,6 +72,13 @@ export class Institution {
   @Prop({ default: false })
   isVerified: boolean;
 
+  /**
+   * A facility that has not registered, typed in by an admin to post a job for it. Nobody can
+   * sign in to it: admins handle its applicants and hours, and receive its notifications.
+   */
+  @Prop({ default: false })
+  managedByAdmin: boolean;
+
   @Prop({ default: 0 })
   rating: number;
 
@@ -105,6 +112,7 @@ export const InstitutionSchema = SchemaFactory.createForClass(Institution);
 InstitutionSchema.set('toJSON', {
   transform: (_doc: unknown, ret: any) => {
     delete ret.passwordHash;
+    if (ret.managedByAdmin) delete ret.email; // Only a placeholder.
     delete ret.otp;
     delete ret.otpExpiry;
     delete ret.otpAttempts;

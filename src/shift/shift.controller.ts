@@ -4,6 +4,7 @@ import { Auth, CurrentActor } from '../auth/guards/auth.decorator';
 import type { Actor } from '../auth/guards/auth.decorator';
 import { PaginationQueryDto } from '../common/dto/pagination.dto';
 import {
+  AdminCreateShiftDto,
   CreateShiftDto,
   NearbyShiftQueryDto,
   ShiftQueryDto,
@@ -20,6 +21,12 @@ export class ShiftController {
   @Post()
   create(@CurrentActor() actor: Actor, @Body() dto: CreateShiftDto) {
     return this.service.createShift(actor.userId, dto);
+  }
+
+  @Auth('admin')
+  @Post('admin')
+  createForFacility(@Body() dto: AdminCreateShiftDto) {
+    return this.service.createForFacility(dto);
   }
 
   @Get()

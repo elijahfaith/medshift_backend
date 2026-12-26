@@ -6,6 +6,7 @@ import {
   IsInt,
   IsLatitude,
   IsLongitude,
+  IsMongoId,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -14,8 +15,13 @@ import {
   MaxLength,
   Min,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { FACILITY_TYPES } from '../../auth/institution/dto/institution.dto';
 import { PaginationQueryDto } from '../../common/dto/pagination.dto';
+
+const Trim = () =>
+  Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 
 export class CreateShiftDto {
   @IsIn(['Locum', 'FullTime'])
@@ -82,6 +88,43 @@ export class CreateShiftDto {
   @IsString()
   @MaxLength(300)
   overtimePolicy?: string;
+}
+
+/** A facility that is not on MedShift yet. */
+export class TypedFacilityDto {
+  @Trim()
+  @IsNotEmpty({ message: "Enter the hospital's name." })
+  @IsString()
+  @MaxLength(120)
+  name: string;
+
+  @Trim()
+  @IsNotEmpty({ message: "Enter the hospital's address." })
+  @IsString()
+  @MaxLength(300)
+  address: string;
+
+  @IsIn(FACILITY_TYPES)
+  facilityType: string;
+
+  /** Shown to professionals as the staffing contact. */
+  @Trim()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  phone?: string;
+}
+
+/** Needs either a registered facility or the details of one that is not. */
+export class AdminCreateShiftDto extends CreateShiftDto {
+  @ValidateIf((o) => !o.facility)
+  @IsMongoId({ message: 'Choose a hospital, or enter one that is not registered.' })
+  institutionId?: string;
+
+  @ValidateIf((o) => !o.institutionId)
+  @ValidateNested()
+  @Type(() => TypedFacilityDto)
+  facility?: TypedFacilityDto;
 }
 
 export class UpdateShiftDto {

@@ -17,7 +17,7 @@ describe('Job alerts', () => {
       updateOne: jest.fn(() => Promise.resolve({ modifiedCount: claims.shift() ?? 1 })),
     };
     const none = undefined as any;
-    const service = new ShiftService(shifts as any, none, none, none, none, none, { pushToProfessionals } as any);
+    const service = new ShiftService(shifts as any, none, none, none, none, none, { pushToProfessionals } as any, none);
     await (service as any).announce(facility);
     return pushToProfessionals.mock.calls.map(([m]) => m);
   };

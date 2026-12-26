@@ -287,9 +287,12 @@ export class AdminAuthService {
       this.users.countDocuments({ status: 'Active' }),
       this.users.countDocuments({ hasPaidRegistrationFee: true }),
       this.users.countDocuments({ licenseStatus: 'Pending' }),
-      this.institutions.countDocuments({ status: 'Active' }),
+      this.institutions.countDocuments({
+        status: 'Active',
+        managedByAdmin: { $ne: true },
+      }),
       this.institutions.countDocuments({ status: 'UnderReview' }),
-      this.institutions.countDocuments(),
+      this.institutions.countDocuments({ managedByAdmin: { $ne: true } }),
       this.reports.countDocuments({ status: { $in: ['Open', 'In Review'] } }),
       sum(
         this.payouts,
@@ -487,16 +490,23 @@ export class AdminAuthService {
   }
 
   async getAllShifts() {
-    return this.shifts
+    const shifts = await this.shifts
       .find()
-      .select('-accessCode -qrCodeData')
-      .populate('organizationId', 'name facilityType address logoUrl status rating')
+      .populate(
+        'organizationId',
+        'name facilityType address logoUrl status rating managedByAdmin',
+      )
       .populate(
         'assignedProfessionalId',
-        'firstName lastName profession profilePictureUrl rating',
+        'firstName lastName email phoneNumber profession profilePictureUrl rating',
       )
       .sort({ createdAt: -1 })
       .exec();
+    return shifts.map((shift) => {
+      const { qrCodeData: _qr, accessCode, ...job } = shift.toJSON() as any;
+      // Registered facilities keep their clock-in codes to themselves.
+      return job.organizationId?.managedByAdmin ? { ...job, accessCode } : job;
+    });
   }
 
   async approveShift(id: string) {

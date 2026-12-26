@@ -9,6 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
+import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
 import { Model, Types } from 'mongoose';
 import { assertSelfOrAdmin } from '../auth/guards/auth.decorator';
@@ -19,7 +20,7 @@ import {
 } from '../auth/institution/schemas/institution.schema';
 import { User, UserDocument } from '../auth/user/schemas/user.schema';
 import { paginate, PaginationQueryDto } from '../common/dto/pagination.dto';
-import { hasCoordinates } from '../common/geo/geocoding.service';
+import { GeocodingService, hasCoordinates } from '../common/geo/geocoding.service';
 import { NotificationService } from '../notification/notification.service';
 import {
   SystemConfig,
@@ -30,9 +31,11 @@ import {
   TimesheetDocument,
 } from '../timesheet/schemas/timesheet.schema';
 import {
+  AdminCreateShiftDto,
   CreateShiftDto,
   NearbyShiftQueryDto,
   ShiftQueryDto,
+  TypedFacilityDto,
   UpdateShiftDto,
 } from './dto/shift.dto';
 import {
@@ -43,7 +46,7 @@ import { Shift, ShiftDocument } from './schemas/shift.schema';
 
 /** What a professional may see of a facility. */
 export const PUBLIC_FACILITY =
-  'name facilityType address lat lng isVerified status rating totalReviews logoUrl about website hrName hrRole hrPhone hrEmail hrWhatsApp phoneNumber';
+  'name facilityType address lat lng isVerified managedByAdmin status rating totalReviews logoUrl about website hrName hrRole hrPhone hrEmail hrWhatsApp phoneNumber';
 
 /** What a facility may see of a professional. */
 export const PUBLIC_PROFESSIONAL =
@@ -71,6 +74,7 @@ export class ShiftService implements OnModuleInit, OnModuleDestroy {
     @InjectModel(SystemConfig.name)
     private readonly config: Model<SystemConfigDocument>,
     private readonly notifications: NotificationService,
+    private readonly geocoding: GeocodingService,
   ) {}
 
   onModuleInit() {
@@ -165,31 +169,23 @@ export class ShiftService implements OnModuleInit, OnModuleDestroy {
 
   // ---- Posting ----
 
-  async createShift(institutionId: string, dto: CreateShiftDto) {
+  async createShift(
+    institutionId: string,
+    dto: CreateShiftDto,
+    postedByAdmin = false,
+  ) {
     const facility = await this.institutions.findById(institutionId);
     if (!facility) throw new NotFoundException('Institution not found');
     if (!['Active', 'UnderReview'].includes(facility.status)) {
       throw new ForbiddenException(
-        'Complete your facility onboarding before posting jobs.',
+        postedByAdmin
+          ? `${facility.name} cannot have jobs until it finishes signing up and is not suspended.`
+          : 'Complete your facility onboarding before posting jobs.',
       );
     }
 
     const isLocum = dto.listingType === 'Locum';
-    const start = new Date(dto.startTime);
-    const end = isLocum ? new Date(dto.endTime!) : undefined;
-    let estimatedTotal = 0;
-    if (end) {
-      const hours = (end.getTime() - start.getTime()) / 3_600_000;
-      if (hours <= 0 || hours > 72) {
-        throw new BadRequestException(
-          'A locum shift must end after it starts and last at most 72 hours.',
-        );
-      }
-      if (end < new Date()) {
-        throw new BadRequestException('The shift has already ended.');
-      }
-      estimatedTotal = Math.round(hours * dto.hourlyRate!);
-    }
+    const { start, end, estimatedTotal } = scheduleOf(dto);
 
     const accessCode = crypto.randomInt(100_000, 1_000_000).toString();
     // Jobs from facilities still under review wait, then go live on approval.
@@ -201,6 +197,7 @@ export class ShiftService implements OnModuleInit, OnModuleDestroy {
       startTime: start,
       endTime: end,
       estimatedTotal,
+      postedByAdmin,
       status: facility.status === 'Active' ? 'Open' : 'PendingApproval',
       location: {
         type: 'Point',
@@ -213,6 +210,78 @@ export class ShiftService implements OnModuleInit, OnModuleDestroy {
     });
     void this.announce(facility);
     return shift;
+  }
+
+  /** A job an admin posts for a facility, registered or typed in. */
+  async createForFacility(dto: AdminCreateShiftDto) {
+    const { institutionId, facility: typed, ...job } = dto;
+    scheduleOf(job); // Before anything is saved, so a wrong time leaves no stray facility.
+    const facility = institutionId
+      ? await this.institutions.findById(institutionId)
+      : await this.managedFacility(typed!);
+    if (!facility) throw new NotFoundException('Institution not found');
+    const shift = await this.createShift(String(facility._id), job, true);
+    if (!facility.managedByAdmin) {
+      await this.notifications.notify(
+        'institution',
+        facility._id,
+        'MedShift posted a job for you',
+        `${shift.position} (${shift.department}) was added to your jobs. You choose who to hire.`,
+        'jobs',
+      );
+    }
+    return { ...shift.toJSON(), onMap: hasCoordinates(facility) };
+  }
+
+  /** Reuses the record when an admin types the same facility again. */
+  private async managedFacility({
+    name,
+    address,
+    facilityType,
+    phone,
+  }: TypedFacilityDto) {
+    const same = (text: string) => ({
+      $regex: `^${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      $options: 'i',
+    });
+    const known = await this.institutions.findOne({
+      name: same(name),
+      address: same(address),
+    });
+    if (known && !known.managedByAdmin) {
+      throw new ConflictException(
+        `${known.name} is already on MedShift. Choose it from the list instead.`,
+      );
+    }
+    const facility =
+      known ??
+      new this.institutions({
+        name,
+        address,
+        facilityType,
+        email: `unregistered-${crypto.randomUUID()}@medshift.invalid`,
+        // Nobody knows this password, so nobody can sign in.
+        passwordHash: await bcrypt.hash(crypto.randomUUID(), 10),
+        managedByAdmin: true,
+        status: 'Active',
+      });
+    if (phone) facility.phoneNumber = phone;
+    if (!hasCoordinates(facility)) {
+      const position = await this.findPosition(`${name}, ${address}`, address);
+      if (position) Object.assign(facility, position);
+    }
+    return facility.save();
+  }
+
+  private async findPosition(...addresses: string[]) {
+    const exact = await this.geocoding.geocode(addresses[0]);
+    if (exact) return exact;
+    for (const address of addresses) {
+      const [place] = await this.geocoding.searchPlaces(address);
+      const position = place && (await this.geocoding.placeLocation(place.id));
+      if (position) return position;
+    }
+    return null;
   }
 
   async publishWaitingJobs(institutionId: string) {
@@ -676,4 +745,23 @@ function describePay(job: Shift) {
   return job.listingType === 'FullTime'
     ? `₦${job.monthlySalary.toLocaleString()} a month`
     : `₦${job.hourlyRate.toLocaleString()} an hour`;
+}
+
+/** Checks the times and works out the pay for the whole shift. */
+function scheduleOf(dto: CreateShiftDto) {
+  const start = new Date(dto.startTime);
+  if (dto.listingType !== 'Locum') {
+    return { start, end: undefined, estimatedTotal: 0 };
+  }
+  const end = new Date(dto.endTime!);
+  const hours = (end.getTime() - start.getTime()) / 3_600_000;
+  if (hours <= 0 || hours > 72) {
+    throw new BadRequestException(
+      'A locum shift must end after it starts and last at most 72 hours.',
+    );
+  }
+  if (end < new Date()) {
+    throw new BadRequestException('The shift has already ended.');
+  }
+  return { start, end, estimatedTotal: Math.round(hours * dto.hourlyRate!) };
 }
