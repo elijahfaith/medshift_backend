@@ -5,13 +5,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { inProduction } from '../config/env';
+import { inProduction, setting } from '../config/env';
 
 const ATTEMPTS = 3;
-
-/** Hosting dashboards keep pasted quotes and spaces as part of the value. */
-const setting = (name: string) =>
-  (process.env[name] ?? '').trim().replace(/^(["'])(.*)\1$/, '$2').trim();
 
 /** Sends transactional email through Resend. Needs RESEND_API_KEY and MAIL_FROM. */
 @Injectable()

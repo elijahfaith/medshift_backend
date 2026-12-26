@@ -45,6 +45,12 @@ export class UserRegisterDto {
   @IsStrongPassword()
   password: string;
 
+  /** Firebase token of the phone signing up, so it can receive push notifications. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(4096)
+  fcmToken?: string;
+
   @IsOptional()
   @IsString()
   clientType?: string;

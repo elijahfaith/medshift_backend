@@ -35,3 +35,7 @@ Thumbs.db
 
 # Local upload fallback
 /uploads
+
+# Firebase keys
+firebase-service-account.json
+*firebase-adminsdk*.json

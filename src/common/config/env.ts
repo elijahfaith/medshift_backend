@@ -34,3 +34,7 @@ export function exposeDevOtp(): boolean {
 export function inProduction(): boolean {
   return isProduction;
 }
+
+/** Hosting dashboards keep pasted quotes and spaces as part of the value. */
+export const setting = (name: string): string =>
+  (process.env[name] ?? '').trim().replace(/^(["'])(.*)\1$/s, '$2').trim();

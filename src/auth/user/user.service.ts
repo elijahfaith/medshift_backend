@@ -10,6 +10,8 @@ import { Connection, Model, Types } from 'mongoose';
 import { CloudinaryService } from '../../common/cloudinary/cloudinary.service';
 import { ChangePasswordDto } from '../../common/dto/password.dto';
 import { OtpService } from '../../common/otp/otp.service';
+import { NotificationService } from '../../notification/notification.service';
+import { PushService } from '../../notification/push.service';
 import {
   LoginDto,
   ResetPasswordDto,
@@ -27,6 +29,8 @@ export class UserAuthService {
     private readonly jwt: JwtService,
     private readonly otp: OtpService,
     private readonly cloudinary: CloudinaryService,
+    private readonly notifications: NotificationService,
+    private readonly push: PushService,
   ) {}
 
   private session(user: UserDocument) {
@@ -64,6 +68,10 @@ export class UserAuthService {
     });
     try {
       const code = await this.otp.issue(user, 'verify your email address');
+      if (dto.fcmToken) {
+        // The app sends its token again after sign-in, so this must never block sign-up.
+        await this.push.register(user._id, dto.fcmToken).catch(() => undefined);
+      }
       return { ...this.summary(user), ...(code && { OTP: code }) };
     } catch (e) {
       // Without its code the account is unusable, so let them sign up again.
@@ -75,8 +83,18 @@ export class UserAuthService {
   async verifyOtp(dto: VerifyOtpDto) {
     const user = await this.users.findOne({ email: dto.email });
     await this.otp.consume(user, dto.otp);
-    if (user!.status === 'PendingVerification') user!.status = 'Active';
+    const isNew = user!.status === 'PendingVerification';
+    if (isNew) user!.status = 'Active';
     await user!.save();
+    if (isNew) {
+      await this.notifications.notify(
+        'user',
+        user!._id,
+        `Welcome to MedShift, ${user!.firstName}`,
+        'Your account is ready. Complete your profile and add your licence so facilities can hire you.',
+        'welcome',
+      );
+    }
     return { message: 'Email verified successfully', ...this.session(user!) };
   }
 
@@ -109,6 +127,7 @@ export class UserAuthService {
     // Receiving the code proves ownership of the address.
     if (user!.status === 'PendingVerification') user!.status = 'Active';
     await user!.save();
+    await this.push.forget(user!._id);
     return { message: 'Password reset successfully' };
   }
 
@@ -228,6 +247,7 @@ export class UserAuthService {
     user.passwordHash = await bcrypt.hash(dto.newPassword, 10);
     user.passwordChangedAt = new Date();
     await user.save();
+    await this.push.forget(user._id);
     // Every other device is signed out. This one carries on with the new token.
     return {
       message: 'Password changed successfully',
@@ -303,6 +323,7 @@ export class UserAuthService {
     );
     await Promise.all([
       this.connection.collection('verificationrequests').deleteMany({ professionalId: id }),
+      this.push.forget(id),
       this.connection.collection('notifications').deleteMany({ recipientId: id }),
       this.connection
         .collection('shiftapplicants')

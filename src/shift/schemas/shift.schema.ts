@@ -77,6 +77,14 @@ export class Shift {
     coordinates: number[];
   };
 
+  /** The strongest alert already pushed for this job, so nobody is alerted twice. */
+  @Prop({ default: 'none', enum: ['none', 'new', 'urgent'] })
+  announced: string;
+
+  /** Set once the hired professional has been reminded that the shift is about to start. */
+  @Prop()
+  remindedAt?: Date;
+
   @Prop()
   accessCode: string;
 

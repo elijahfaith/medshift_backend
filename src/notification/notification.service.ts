@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import type { Actor, Role } from '../auth/guards/auth.decorator';
@@ -9,6 +14,8 @@ import {
 import { User, UserDocument } from '../auth/user/schemas/user.schema';
 import { paginate, PaginationQueryDto } from '../common/dto/pagination.dto';
 import { BroadcastDto } from './dto/notification.dto';
+import { PushService } from './push.service';
+import type { PushMessage } from './push.service';
 import {
   Broadcast,
   BroadcastDocument,
@@ -28,9 +35,13 @@ export class NotificationService {
     @InjectModel(User.name) private readonly users: Model<UserDocument>,
     @InjectModel(Institution.name)
     private readonly institutions: Model<InstitutionDocument>,
+    private readonly push: PushService,
   ) {}
 
-  /** Best effort: a failed alert must never undo the action that triggered it. */
+  /**
+   * Adds to the recipient's notification list, and pushes to professionals' phones.
+   * Best effort: a failed alert must never undo the action that triggered it.
+   */
   async notify(
     recipientRole: Role,
     recipientId: unknown,
@@ -50,6 +61,23 @@ export class NotificationService {
       });
     } catch (e) {
       this.logger.error(`Could not store notification: ${(e as Error).message}`);
+    }
+    if (recipientRole === 'user' && recipientId) {
+      void this.push.send([new Types.ObjectId(String(recipientId))], {
+        title,
+        body,
+        data: { type },
+      });
+    }
+  }
+
+  /** Push only. New jobs already show in the app, so they are not copied to every list. */
+  async pushToProfessionals(message: PushMessage) {
+    try {
+      const ids = await this.users.distinct('_id', { status: 'Active' });
+      await this.push.send(ids, message);
+    } catch (e) {
+      this.logger.error(`Could not announce jobs: ${(e as Error).message}`);
     }
   }
 
@@ -101,28 +129,81 @@ export class NotificationService {
   }
 
   async broadcast(dto: BroadcastDto) {
+    const { title, body, audience } = dto;
     const active = { status: { $nin: ['Suspended', 'Deactivated'] } };
     const [userIds, institutionIds] = await Promise.all([
-      dto.audience === 'institutions' ? [] : this.users.distinct('_id', active),
-      dto.audience === 'users' ? [] : this.institutions.distinct('_id', active),
+      audience === 'institutions'
+        ? []
+        : this.users.distinct('_id', { ...active, ...this.chosen(dto) }),
+      ['all', 'institutions'].includes(audience)
+        ? this.institutions.distinct('_id', active)
+        : [],
     ]);
-    const base = { title: dto.title, body: dto.body, type: 'broadcast' };
-    await this.notifications.insertMany([
-      ...userIds.map((recipientId: any) => ({
-        ...base,
-        recipientRole: 'user',
-        recipientId,
-      })),
-      ...institutionIds.map((recipientId: any) => ({
-        ...base,
-        recipientRole: 'institution',
-        recipientId,
-      })),
-    ]);
-    return this.broadcasts.create({
-      ...dto,
-      recipients: userIds.length + institutionIds.length,
+    const recipients = userIds.length + institutionIds.length;
+    if (!recipients) {
+      throw new BadRequestException('Nobody matches, so nothing was sent.');
+    }
+    const row = (recipientRole: Role) => (recipientId: any) => ({
+      title,
+      body,
+      type: 'broadcast',
+      recipientRole,
+      recipientId,
     });
+    await this.notifications.insertMany([
+      ...userIds.map(row('user')),
+      ...institutionIds.map(row('institution')),
+    ]);
+    const devices = this.push.isConfigured
+      ? await this.push.countDevices(userIds)
+      : 0;
+    // Thousands of phones take a while, so the admin does not wait for them.
+    void this.push.send(userIds, { title, body, data: { type: 'broadcast' } });
+    return this.broadcasts.create({
+      title,
+      body,
+      audience,
+      filter: this.describe(dto),
+      recipients,
+      devices,
+    });
+  }
+
+  private chosen(dto: BroadcastDto): any {
+    if (dto.audience === 'selected') {
+      return { _id: { $in: dto.userIds!.map((id) => new Types.ObjectId(id)) } };
+    }
+    if (dto.audience !== 'users') return {};
+    const exactly = (text: string) => ({
+      $regex: `^\\s*${text.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`,
+      $options: 'i',
+    });
+    return {
+      ...(dto.profession && { profession: exactly(dto.profession) }),
+      ...(dto.city && { city: exactly(dto.city) }),
+      ...(dto.licenseStatus && { licenseStatus: dto.licenseStatus }),
+      ...(dto.feePaid !== undefined && {
+        hasPaidRegistrationFee: dto.feePaid ? true : { $ne: true },
+      }),
+    };
+  }
+
+  private describe(dto: BroadcastDto): string {
+    if (dto.audience !== 'users') return '';
+    const licence: Record<string, string> = {
+      NotSubmitted: 'licence not submitted',
+      Pending: 'licence pending',
+      Approved: 'licence approved',
+      Rejected: 'licence declined',
+    };
+    return [
+      dto.profession,
+      dto.city,
+      dto.licenseStatus && licence[dto.licenseStatus],
+      dto.feePaid !== undefined && (dto.feePaid ? 'fee paid' : 'fee not paid'),
+    ]
+      .filter(Boolean)
+      .join(', ');
   }
 
   async listBroadcasts() {

@@ -27,8 +27,9 @@ export class LegalController {
 <li>Professional records: licence number, date of birth, licence document and CV.</li>
 <li>Work records: applications, attendance times, hours, reviews and reports.</li>
 <li>Location: used while the app is open to show jobs near you, and once at clock-in to confirm you are at the facility.</li>
-<li>Payments: fee and payout records, and the bank details you enter for a withdrawal. Card details go directly to Paystack and never reach us.</li></ul>
-<h2>How it is used and shared</h2><p>We use it to verify licences, match you with jobs, record attendance and pay you. A facility sees your profile, CV and licence status when you apply to it. We rely on Paystack (payments), Cloudinary (file storage), Google Maps (maps) and our hosting and email providers. We do not sell personal data.</p>
+<li>Payments: fee and payout records, and the bank details you enter for a withdrawal. Card details go directly to Paystack and never reach us.</li>
+<li>Notifications: an identifier for your phone, so we can alert you about jobs, shifts and payments. It is removed when you sign out.</li></ul>
+<h2>How it is used and shared</h2><p>We use it to verify licences, match you with jobs, record attendance and pay you. A facility sees your profile, CV and licence status when you apply to it. We rely on Paystack (payments), Cloudinary (file storage), Google (maps and push notifications) and our hosting and email providers. We do not sell personal data.</p>
 <h2>Your rights</h2><p>Under Nigerian data protection law you can view, correct, export or delete your data. Export and deletion are in the app under Profile &gt; Data &amp; Privacy.</p>
 <h2>Retention</h2><p>Personal data is kept while your account is open. After deletion, de-identified attendance and payment records are kept for accounting.</p>
 <h2>Contact</h2><p>${this.contact}</p>`,

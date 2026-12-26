@@ -39,11 +39,19 @@ export class Broadcast {
   @Prop({ required: true })
   body: string;
 
-  @Prop({ required: true, enum: ['all', 'users', 'institutions'] })
+  @Prop({ required: true, enum: ['all', 'users', 'institutions', 'selected'] })
   audience: string;
+
+  /** Who "users" was narrowed down to, in words. */
+  @Prop({ default: '' })
+  filter: string;
 
   @Prop({ default: 0 })
   recipients: number;
+
+  /** Phones the push was sent to. */
+  @Prop({ default: 0 })
+  devices: number;
 }
 
 export const BroadcastSchema = SchemaFactory.createForClass(Broadcast);

@@ -3,7 +3,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import * as crypto from 'crypto';
@@ -48,8 +51,14 @@ export const PUBLIC_PROFESSIONAL =
 
 const CLOCK_IN_SECRETS = '-accessCode -qrCodeData';
 
+const REMINDER_CHECK = 5 * 60_000;
+const REMIND_BEFORE = 2 * 3_600_000;
+
 @Injectable()
-export class ShiftService {
+export class ShiftService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(ShiftService.name);
+  private reminders?: NodeJS.Timeout;
+
   constructor(
     @InjectModel(Shift.name) private readonly shifts: Model<ShiftDocument>,
     @InjectModel(ShiftApplicant.name)
@@ -63,6 +72,96 @@ export class ShiftService {
     private readonly config: Model<SystemConfigDocument>,
     private readonly notifications: NotificationService,
   ) {}
+
+  onModuleInit() {
+    this.reminders = setInterval(() => void this.remindUpcoming(), REMINDER_CHECK);
+    this.reminders.unref();
+  }
+
+  onModuleDestroy() {
+    clearInterval(this.reminders);
+  }
+
+  // ---- Alerts ----
+
+  /** Tells every professional about jobs that just went live. Runs behind the request. */
+  private async announce(facility: InstitutionDocument) {
+    try {
+      const fresh = {
+        organizationId: facility._id,
+        // Jobs from before alerts existed have no value, and are left alone.
+        $and: [
+          this.liveJobs(),
+          { $or: [{ announced: 'none' }, { announced: 'new', isUrgent: true }] },
+        ],
+      };
+      const jobs: ShiftDocument[] = [];
+      for (const job of await this.shifts.find(fresh).limit(100)) {
+        // Claimed one by one, so two requests at once never alert twice.
+        const claimed = await this.shifts.updateOne(
+          { _id: job._id, announced: job.announced },
+          { announced: job.isUrgent ? 'urgent' : 'new' },
+        );
+        if (claimed.modifiedCount) jobs.push(job);
+      }
+      const urgent = jobs.filter((job) => job.isUrgent);
+      const others = jobs.filter((job) => !job.isUrgent);
+      for (const group of [urgent, others]) {
+        if (!group.length) continue;
+        const [job] = group;
+        const isUrgent = job.isUrgent;
+        await this.notifications.pushToProfessionals(
+          group.length === 1
+            ? {
+                title: `${isUrgent ? 'Urgent: ' : 'New job: '}${job.position}`,
+                body: `${facility.name}, ${describePay(job)}`,
+                data: { type: 'jobs', jobId: String(job._id) },
+              }
+            : {
+                title: `${group.length} ${isUrgent ? 'urgent' : 'new'} jobs`,
+                body: `${facility.name} is hiring. See the jobs and their pay.`,
+                data: { type: 'jobs' },
+              },
+        );
+      }
+    } catch (e) {
+      this.logger.error(`Could not announce jobs: ${(e as Error).message}`);
+    }
+  }
+
+  /** Reminds hired professionals two hours before a locum shift. */
+  async remindUpcoming() {
+    try {
+      const due = {
+        status: 'Filled',
+        listingType: 'Locum',
+        startTime: { $gt: new Date(), $lte: new Date(Date.now() + REMIND_BEFORE) },
+        remindedAt: { $exists: false },
+      };
+      for (;;) {
+        const shift = await this.shifts
+          .findOneAndUpdate(due, { remindedAt: new Date() })
+          .populate<{ organizationId: Institution }>('organizationId', 'name');
+        if (!shift) return;
+        const already = await this.timesheets.exists({ shiftId: shift._id });
+        if (already) continue;
+        const time = shift.startTime.toLocaleTimeString('en-NG', {
+          timeZone: 'Africa/Lagos',
+          hour: 'numeric',
+          minute: '2-digit',
+        });
+        await this.notifications.notify(
+          'user',
+          shift.assignedProfessionalId,
+          'Your shift starts soon',
+          `${shift.position} at ${shift.organizationId?.name ?? 'the facility'} starts at ${time}.`,
+          'applications',
+        );
+      }
+    } catch (e) {
+      this.logger.error(`Could not send reminders: ${(e as Error).message}`);
+    }
+  }
 
   // ---- Posting ----
 
@@ -94,7 +193,7 @@ export class ShiftService {
 
     const accessCode = crypto.randomInt(100_000, 1_000_000).toString();
     // Jobs from facilities still under review wait, then go live on approval.
-    return this.shifts.create({
+    const shift = await this.shifts.create({
       ...dto,
       organizationId: facility._id,
       hourlyRate: isLocum ? dto.hourlyRate : 0,
@@ -112,6 +211,8 @@ export class ShiftService {
       accessCode,
       qrCodeData: `SHIFT-${crypto.randomUUID()}`,
     });
+    void this.announce(facility);
+    return shift;
   }
 
   async publishWaitingJobs(institutionId: string) {
@@ -123,6 +224,8 @@ export class ShiftService {
       },
       { status: 'Open' },
     );
+    const facility = await this.institutions.findById(institutionId);
+    if (facility) void this.announce(facility);
   }
 
   // ---- Browsing (no payment needed) ----
@@ -363,6 +466,10 @@ export class ShiftService {
     }
     Object.assign(shift, details);
     await shift.save();
+    if (shift.status === 'Open') {
+      const facility = await this.institutions.findById(shift.organizationId);
+      if (facility) void this.announce(facility);
+    }
 
     if (status === 'Cancelled') {
       const affected = await this.applicants.distinct('professionalId', {
@@ -563,4 +670,10 @@ export class ShiftService {
       .sort({ createdAt: -1 })
       .exec();
   }
+}
+
+function describePay(job: Shift) {
+  return job.listingType === 'FullTime'
+    ? `₦${job.monthlySalary.toLocaleString()} a month`
+    : `₦${job.hourlyRate.toLocaleString()} an hour`;
 }

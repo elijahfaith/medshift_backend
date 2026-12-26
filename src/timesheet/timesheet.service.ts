@@ -100,6 +100,13 @@ export class TimesheetService {
       `Your ${shift.position} has started${locationStatus === 'OutOfRange' ? ', but their phone was away from your facility' : ''}.`,
       'attendance',
     );
+    await this.notifications.notify(
+      'user',
+      actor.userId,
+      'Shift started',
+      `You are clocked in for ${shift.position}${facility ? ` at ${facility.name}` : ''}. Remember to clock out when you finish.`,
+      'applications',
+    );
     return timesheet;
   }
 
@@ -139,6 +146,13 @@ export class TimesheetService {
       'Timesheet ready for approval',
       `Review ${timesheet.approvedHours} hours for ${shift.position}.`,
       'attendance',
+    );
+    await this.notifications.notify(
+      'user',
+      actor.userId,
+      'Shift ended',
+      `You worked ${timesheet.approvedHours} hours as ${shift.position}. The facility will now review your timesheet.`,
+      'applications',
     );
     return timesheet;
   }
